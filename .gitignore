@@ -75,3 +75,10 @@ output/
 
 # clip-to-nuance: old pause-and-capture assets, unused by the pipeline
 skills/clip-to-nuance/_legacy/
+
+# Local working folders (files already tracked here stay tracked;
+# use `git add -f` to add a new one on purpose)
+.scratch/
+promo-vids/
+Claude outputs/
+assets/archive/
