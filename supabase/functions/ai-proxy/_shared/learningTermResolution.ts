@@ -65,6 +65,18 @@ const COMMON_VERB_PARTICLES = new Set([
   'aside', 'behind',
 ]);
 
+// Object pronouns stand in for a phrase's object ("sits it" for "sit an exam");
+// a head word followed only by these is a sentence snippet, not a lexical unit.
+const OBJECT_PRONOUNS = new Set([
+  'it', 'them', 'him', 'her', 'me', 'us', 'you', 'this', 'that', 'these',
+  'those', 'itself', 'himself', 'herself', 'themselves', 'myself', 'yourself',
+  'ourselves', 'yourselves',
+]);
+
+function isPronounObjectSnippet(tokens: string[]): boolean {
+  return tokens.length >= 2 && tokens.slice(1).every((token) => OBJECT_PRONOUNS.has(token));
+}
+
 export function extractPhraseFromContext(params: {
   originalSentence: string;
   targetWord: string;
@@ -81,9 +93,20 @@ export function extractPhraseFromContext(params: {
 
   // 1. Check provided candidates (e.g. proposedCanonical, detectedPhrase, visibleWord)
   if (params.candidates) {
+    let sawPronounObjectSnippet = false;
     for (const rawCandidate of params.candidates) {
       if (!rawCandidate) continue;
       const candidateTokens = normalizedWords(rawCandidate);
+      if (isPronounObjectSnippet(candidateTokens)) {
+        const snippet = candidateTokens.join(' ');
+        if (
+          (snippet.includes(target) || snippet.includes(lemma)) &&
+          sentenceText.includes(` ${snippet} `)
+        ) {
+          sawPronounObjectSnippet = true;
+        }
+        continue;
+      }
       if (candidateTokens.length >= 2 && candidateTokens.length <= 8) {
         const candidate = candidateTokens.join(' ');
         const matchesTargetOrLemma =
@@ -110,6 +133,22 @@ export function extractPhraseFromContext(params: {
               }
             }
           }
+        }
+      }
+    }
+    // The sentence grounds the phrase through a pronoun ("sits it"), so the
+    // dictionary form the model proposed ("sit an exam") is the card subject.
+    if (sawPronounObjectSnippet) {
+      for (const rawCandidate of params.candidates) {
+        if (!rawCandidate) continue;
+        const candidateTokens = normalizedWords(rawCandidate);
+        if (
+          candidateTokens.length >= 2 &&
+          candidateTokens.length <= 8 &&
+          !isPronounObjectSnippet(candidateTokens) &&
+          (candidateTokens[0] === targetTokens[0] || candidateTokens[0] === lemmaTokens[0])
+        ) {
+          return candidateTokens.join(' ');
         }
       }
     }

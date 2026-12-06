@@ -119,6 +119,7 @@ import {
   resolveCardTopAlignedScrollTarget,
   resolveStreamingFollowScrollTarget,
 } from '../../../features/createCard/ghostScrollTargets';
+import { resolveGhostDisplayWord } from '../../../features/createCard/ghostSubject';
 import {
   claimUnsavedCards,
 } from '../../../features/createCard/optimisticCardSave';
@@ -587,6 +588,8 @@ function buildPartialGhostCard(params: {
   word: string;
   sourceSentence: string;
   fields: PartialGeneratedCardFields;
+  /** Server-verified card subject; undefined until the core stage resolves it. */
+  verifiedSubject?: string;
   uiLanguage: UILanguage;
   aiBreakdownMode: AIBreakdownMode;
   selectedAlbumIds: string[];
@@ -595,6 +598,7 @@ function buildPartialGhostCard(params: {
     word,
     sourceSentence,
     fields,
+    verifiedSubject,
     uiLanguage,
     aiBreakdownMode,
     selectedAlbumIds,
@@ -618,11 +622,13 @@ function buildPartialGhostCard(params: {
       normalizeSelectableTerm(word).toLowerCase()
       ? typoSuggestionRaw
       : undefined;
-  const displayWord = typoSuggestion
-    ? word
-    : normalizeDisplayWord(
-        fields.normalizedTargetWord || fields.correctedTargetWord || word
-      ) || word;
+  // The streamed ==WORD== is the model's unverified guess; showing it made the
+  // subject flip when the verified card arrived ("sit an exam" -> "sit").
+  const displayWord = resolveGhostDisplayWord({
+    word,
+    verifiedSubject: normalizeDisplayWord(verifiedSubject || '') || undefined,
+    typoSuggestion,
+  });
   const cleanDefinition = stripStreamingSectionHeaders(fields.definition) || '';
   const cleanSentenceTranslation =
     stripStreamingSectionHeaders(fields.sentenceTranslation) || sourceSentence;
@@ -2144,6 +2150,7 @@ export default function CreateCardScreen({ navigation, route }: Props) {
         setPreviewPhase('complete');
         setPreviewRevealState(COMPLETE_PREVIEW_REVEAL);
         let accumulatedRaw = '';
+        let verifiedGhostSubject: string | undefined;
         let didShowStreamPreview = Boolean(initialGhostCard);
         let generated: Awaited<ReturnType<typeof generateContentForWord>>;
         const aiGenerationStartedAt = Date.now();
@@ -2166,6 +2173,7 @@ export default function CreateCardScreen({ navigation, route }: Props) {
               word,
               sourceSentence: sentenceForCard,
               fields: partialFields,
+              verifiedSubject: verifiedGhostSubject,
               uiLanguage,
               aiBreakdownMode,
               selectedAlbumIds: selectedBatchAlbumIds,
@@ -2184,6 +2192,8 @@ export default function CreateCardScreen({ navigation, route }: Props) {
               replyLanguage: aiReplyLanguage,
               aiBreakdownMode: 'context',
             });
+            // Bundled content is already final, so its subject is verified.
+            verifiedGhostSubject = generated.suggestedWord || undefined;
             setStreamStatusText(
               tUI(uiLanguage, 'create.ghostStatusFinalizing')
             );
@@ -2257,6 +2267,9 @@ export default function CreateCardScreen({ navigation, route }: Props) {
                   );
                 },
                 onToken: handleStreamToken,
+                onSubjectResolved: (subject) => {
+                  verifiedGhostSubject = subject;
+                },
               }
             );
           }

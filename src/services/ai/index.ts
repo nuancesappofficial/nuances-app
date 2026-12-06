@@ -87,6 +87,7 @@ export async function generateContentForWordStream(
   handlers: {
     onToken?: (delta: string) => void;
     onFirstToken?: () => void;
+    onSubjectResolved?: (subject: string) => void;
   } = {}
 ): Promise<
   Omit<AnalysisResult, 'keywords'> & {

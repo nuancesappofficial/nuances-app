@@ -155,3 +155,35 @@ test('extractPhraseFromContext uses lemma when generating phrase from sentence p
 
 
 
+
+test('does not promote a verb + object-pronoun snippet over the dictionary phrase it stands for', () => {
+  const sentence =
+    'her workload evenly across the weeks before the exam, so she sits it calm and well rested,';
+  for (const partOfSpeech of ['phrase', 'fixed expression', 'verb']) {
+    assert.deepEqual(
+      resolveContextualLearningTerm({
+        originalTarget: 'sits',
+        lemma: 'sit',
+        partOfSpeech,
+        originalSentence: sentence,
+        candidates: ['sit an exam', 'sits it', 'sit an exam'],
+        lemmaMeaningPreserved: false,
+        phraseConfirmed: true,
+      }),
+      { learningTerm: 'sit an exam', kind: 'phrase', confirmedPhrase: true },
+      partOfSpeech
+    );
+  }
+});
+
+test('a pronoun-object snippet alone is never extracted as a phrase', () => {
+  assert.equal(
+    extractPhraseFromContext({
+      originalSentence: 'so she sits it calm and well rested',
+      targetWord: 'sits',
+      lemma: 'sit',
+      candidates: ['sits it'],
+    }),
+    ''
+  );
+});

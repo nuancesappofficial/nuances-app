@@ -3342,7 +3342,9 @@ Do not add introductions, markdown, bullet explanations, or extra keys.
         ? 'Possible OCR spacing correction'
         : sanitizeText(parsed.typoReason || parsed.correctionReason || '', 200),
       isPartOfPhrase: confirmedDetectedPhrase,
-      detectedPhrase: confirmedDetectedPhrase ? detectedPhrase : '',
+      detectedPhrase: confirmedDetectedPhrase
+        ? (/\s/.test(safeNormalizedTargetWord) ? safeNormalizedTargetWord : detectedPhrase)
+        : '',
       confidence: phraseConfidence || confidence,
       alternatives,
       partOfSpeech: sanitizeText(parsedPartOfSpeech, 80),
@@ -3702,7 +3704,9 @@ function resolveCoreSubject(
       canonicalSubject,
       normalizationKind,
       isPartOfPhrase: confirmedPhrase,
-      detectedPhrase: confirmedPhrase ? (detectedPhrase || canonicalSubject) : undefined,
+      // The client shows detectedPhrase as the card subject, so it carries the
+      // resolved dictionary form, never the raw sentence span ("sits it").
+      detectedPhrase: confirmedPhrase ? canonicalSubject : undefined,
       phraseConfidence: confirmedPhrase ? (phraseConfidence || 0.95) : undefined,
       phraseMeaningDiffers: confirmedPhrase ? true : undefined,
       isLikelyTypo: confirmedTypo || hasPlausibleTypoSuggestion,

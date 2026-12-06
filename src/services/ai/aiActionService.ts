@@ -941,6 +941,8 @@ export async function generateCardContentStream(
   handlers: {
     onToken?: (delta: string) => void;
     onFirstToken?: () => void;
+    /** Fires once the server-verified card subject is known (end of core stage). */
+    onSubjectResolved?: (subject: string) => void;
   } = {}
 ): Promise<Awaited<ReturnType<typeof generateCardContent>>> {
   const generationId = createGenerationId();
@@ -1024,6 +1026,7 @@ export async function generateCardContentStream(
     canonicalSubject,
   });
 
+  handlers.onSubjectResolved?.(canonicalSubject);
   handlers.onToken?.('\n');
   const { enrichment, ttfbMs, model } = await streamAndNormalizeEnrichmentWithRetry(
     {
