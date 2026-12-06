@@ -3,6 +3,65 @@ import type { WhatsNewItem, WhatsNewRelease } from '../services/whatsNew/whatsNe
 export type { WhatsNewItem, WhatsNewRelease };
 
 export const WHATS_NEW_CONFIG: Record<string, WhatsNewRelease> = {
+  '1.3.11': {
+    version: '1.3.11',
+    title: 'What’s New',
+    items: [
+      { number: '1', title: 'Fixed the screen briefly going blank right after the app opens' },
+      { number: '2', title: 'Card subjects now match the word you picked, without changing mid-generation' },
+    ],
+    localized: {
+      'zh-TW': {
+        title: '更新功能',
+        items: [
+          { number: '1', title: '修好 App 剛開啟時，畫面會突然閃一下空白的問題' },
+          { number: '2', title: '卡片主詞現在會跟你選的字一致，生成途中不再跳來跳去' },
+        ],
+      },
+      'zh-CN': {
+        title: '更新功能',
+        items: [
+          { number: '1', title: '修复 App 刚打开时，画面会突然闪一下空白的问题' },
+          { number: '2', title: '卡片主词现在会和你选的词一致，生成途中不再跳来跳去' },
+        ],
+      },
+      'en': {
+        title: 'What’s New',
+        items: [
+          { number: '1', title: 'Fixed the screen briefly going blank right after the app opens' },
+          { number: '2', title: 'Card subjects now match the word you picked, without changing mid-generation' },
+        ],
+      },
+      'ja': {
+        title: '新機能',
+        items: [
+          { number: '1', title: 'アプリ起動直後に画面が一瞬真っ白になる問題を修正' },
+          { number: '2', title: 'カードの見出し語が選んだ単語と一致し、生成中に変わらなくなりました' },
+        ],
+      },
+      'ko': {
+        title: '새로운 기능',
+        items: [
+          { number: '1', title: '앱을 연 직후 화면이 잠깐 비어 보이던 문제 수정' },
+          { number: '2', title: '카드 표제어가 선택한 단어와 일치하고, 생성 중에 바뀌지 않습니다' },
+        ],
+      },
+      'es': {
+        title: 'Novedades',
+        items: [
+          { number: '1', title: 'Corregido: la pantalla se quedaba en blanco un instante al abrir la app' },
+          { number: '2', title: 'El término de la tarjeta ahora coincide con la palabra elegida y ya no cambia durante la generación' },
+        ],
+      },
+      'fr': {
+        title: 'Nouveautés',
+        items: [
+          { number: '1', title: 'Correction : l’écran devenait brièvement vide juste après l’ouverture de l’app' },
+          { number: '2', title: 'Le terme de la carte correspond désormais au mot choisi et ne change plus pendant la génération' },
+        ],
+      },
+    },
+  },
   '1.3.10': {
     version: '1.3.10',
     title: 'What’s New',
