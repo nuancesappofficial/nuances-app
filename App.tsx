@@ -43,6 +43,7 @@ import { type VideoPlayer } from 'expo-video';
 import { FirstTourVideoPreloader } from './src/components/UI/shared/FirstTourVideoPreloader';
 import LightPressable from './src/components/UI/shared/LightPressable';
 import AnimatedSplashV2 from './src/components/UI/shared/AnimatedSplashV2';
+import { isAuthEventForCurrentUser } from './src/services/auth/authEventGate';
 import { useShareExtension } from './src/hooks/useShareExtension';
 import { ShareExtensionProvider } from './src/contexts/ShareExtensionContext';
 import { AppTourProvider } from './src/contexts/AppTourContext';
@@ -1319,8 +1320,12 @@ export default function App() {
       }
       const incomingUserId = session.user.id;
       if (
-        (activeUserIdRef.current === incomingUserId || inFlightAuthUserIdRef.current === incomingUserId) &&
-        (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED' || event === 'SIGNED_IN')
+        isAuthEventForCurrentUser({
+          event,
+          incomingUserId,
+          activeUserId: activeUserIdRef.current,
+          inFlightUserId: inFlightAuthUserIdRef.current,
+        })
       ) {
         return;
       }
