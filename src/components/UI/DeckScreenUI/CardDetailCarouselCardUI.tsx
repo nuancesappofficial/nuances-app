@@ -44,6 +44,7 @@ import {
   removeSourceEchoLines,
   splitInsiderInsight,
 } from '../../../features/cards/cardContextSections';
+import { buildSourceAndTranslationText } from '../../../features/cards/sourceSentenceDisplay';
 import { NuanceMetricsLeverUI } from './NuanceMetricsLeverUI';
 import { StructuredInsiderInsightUI } from './StructuredInsiderInsightUI';
 import { DynamicArcSpinner } from '../shared/DynamicArcSpinner';
@@ -613,7 +614,7 @@ function CardDetailCarouselCardUI({
   const sentenceTranslationRaw = contextSections.sentenceTranslation;
   const translationText = React.useMemo(() => {
     const raw = (sentenceTranslationRaw || '-').trim();
-    if (!raw || raw === '-') return '-';
+    if ((!raw || raw === '-') && !contextSections.isStructured) return '-';
     const computedText = contextSections.isStructured
       ? raw
           .split('\n')
@@ -624,6 +625,13 @@ function CardDetailCarouselCardUI({
           )
           .join('\n')
       : unquoteLearningTermInText(raw, itemWord);
+    // Structured cards draw this text alone, so it has to carry the source too.
+    if (contextSections.isStructured) {
+      return buildSourceAndTranslationText(
+        computedText,
+        unquoteLearningTermInText(item.originalSentence || '', itemWord)
+      );
+    }
     const cleaned = removeSourceEchoLines(computedText, [
       sourceSentence,
       item.originalSentence,
