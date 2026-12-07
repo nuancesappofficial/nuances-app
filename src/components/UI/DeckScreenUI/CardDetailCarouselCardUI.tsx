@@ -496,6 +496,10 @@ function CardDetailCarouselCardUI({
   const [translationLineCount, setTranslationLineCount] = React.useState(0);
   const [contextLineCount, setContextLineCount] = React.useState(0);
   const [sentenceMeasuredHeight, setSentenceMeasuredHeight] = React.useState(0);
+  // The font size setting scales line heights, so the collapse math needs the
+  // rendered height: the nominal one cut off a line and offered a useless toggle.
+  const [sentenceRenderedLineHeight, setSentenceRenderedLineHeight] =
+    React.useState(0);
   const [contextMeasuredHeight, setContextMeasuredHeight] = React.useState(0);
   const [meaningMeasuredHeight, setMeaningMeasuredHeight] = React.useState(0);
   const [examplesMeasuredHeight, setExamplesMeasuredHeight] = React.useState(0);
@@ -729,7 +733,8 @@ function CardDetailCarouselCardUI({
           structuredInsight.detailBullets.length > 0
             ? collapsedHookHeight
             : contextMeasuredHeight,
-        sentenceLineHeight: frontSentenceLineHeight,
+        sentenceLineHeight:
+          sentenceRenderedLineHeight || frontSentenceLineHeight,
         contextLineHeight,
         hasInsightMetrics: Boolean(parsedInsight),
         minSentenceLines: FRONT_SENTENCE_COLLAPSED_LINES,
@@ -743,6 +748,7 @@ function CardDetailCarouselCardUI({
       collapsedHookHeight,
       structuredInsight.detailBullets.length,
       frontSentenceLineHeight,
+      sentenceRenderedLineHeight,
       contextLineHeight,
       parsedInsight,
     ]
@@ -1155,6 +1161,16 @@ function CardDetailCarouselCardUI({
     },
     []
   );
+  const updateSentenceLineHeight = React.useCallback((event: any) => {
+    const lines = event?.nativeEvent?.lines;
+    if (!Array.isArray(lines) || lines.length === 0) return;
+    const nextHeight = Math.max(...lines.map((line) => line.height || 0));
+    if (nextHeight > 0) {
+      setSentenceRenderedLineHeight((current) =>
+        Math.abs(current - nextHeight) > 0.1 ? nextHeight : current
+      );
+    }
+  }, []);
   const handleSourceTextLayout = React.useCallback((event: any) => {
     const nextCount = Array.isArray(event?.nativeEvent?.lines)
       ? event.nativeEvent.lines.length
@@ -1166,7 +1182,8 @@ function CardDetailCarouselCardUI({
       ? event.nativeEvent.lines.length
       : 0;
     setTranslationLineCount(nextCount);
-  }, []);
+    updateSentenceLineHeight(event);
+  }, [updateSentenceLineHeight]);
   const handleContextTextLayout = React.useCallback((event: any) => {
     const nextCount = Array.isArray(event?.nativeEvent?.lines)
       ? event.nativeEvent.lines.length
@@ -1833,6 +1850,7 @@ function CardDetailCarouselCardUI({
                               aria-hidden
                               accessibilityElementsHidden
                               importantForAccessibility="no-hide-descendants"
+                              onTextLayout={updateSentenceLineHeight}
                               style={[
                                 localStyles.dualSentenceText,
                                 {

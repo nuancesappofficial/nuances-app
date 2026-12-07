@@ -196,3 +196,18 @@ test('真實卡片情境（帶有 Hero Image 且語境有5行時），若空間�
     '語境高度不得超過行數預算'
   );
 });
+
+test('放大字體後，三行內的例句（原句＋空行＋翻譯）不應出現展開按鈕', () => {
+  const result = resolveCardFrontDynamicLayout({
+    viewportHeight: 305,
+    meaningHeight: 27,
+    sentenceMeasuredHeight: 81, // 3 lines @ 27px rendered
+    contextMeasuredHeight: 50,
+    sentenceLineHeight: 27,
+    contextLineHeight: 25,
+    hasInsightMetrics: true,
+  });
+
+  assert.equal(result.shouldOfferFullSentence, false);
+  assert.ok(result.sentenceBudgetHeight >= 81, '高度必須放得下三行');
+});
