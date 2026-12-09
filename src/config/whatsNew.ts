@@ -3,6 +3,73 @@ import type { WhatsNewItem, WhatsNewRelease } from '../services/whatsNew/whatsNe
 export type { WhatsNewItem, WhatsNewRelease };
 
 export const WHATS_NEW_CONFIG: Record<string, WhatsNewRelease> = {
+  '1.3.12': {
+    version: '1.3.12',
+    title: 'What’s New',
+    items: [
+      { number: '1', title: 'Reminders are now word quizzes' },
+      { number: '2', title: 'Tap the “received” notification to crop right away' },
+      { number: '3', title: 'Faster sharing to Nuances' },
+    ],
+    localized: {
+      'zh-TW': {
+        title: '更新功能',
+        items: [
+          { number: '1', title: '提醒通知改成單字小測驗' },
+          { number: '2', title: '點分享的「收到」通知，直接開啟裁切' },
+          { number: '3', title: '分享到 Nuances 更快了' },
+        ],
+      },
+      'zh-CN': {
+        title: '更新功能',
+        items: [
+          { number: '1', title: '提醒通知改成单词小测验' },
+          { number: '2', title: '点分享的“收到”通知，直接打开裁切' },
+          { number: '3', title: '分享到 Nuances 更快了' },
+        ],
+      },
+      'en': {
+        title: 'What’s New',
+        items: [
+          { number: '1', title: 'Reminders are now word quizzes' },
+          { number: '2', title: 'Tap the “received” notification to crop right away' },
+          { number: '3', title: 'Faster sharing to Nuances' },
+        ],
+      },
+      'ja': {
+        title: '新機能',
+        items: [
+          { number: '1', title: 'リマインダーが単語クイズになりました' },
+          { number: '2', title: '共有後の「受け取り」通知をタップすると、すぐに切り抜きを開きます' },
+          { number: '3', title: 'Nuancesへの共有が速くなりました' },
+        ],
+      },
+      'ko': {
+        title: '새로운 기능',
+        items: [
+          { number: '1', title: '알림이 단어 퀴즈로 바뀌었어요' },
+          { number: '2', title: '공유 후 ‘받음’ 알림을 누르면 바로 자르기가 열려요' },
+          { number: '3', title: 'Nuances로 공유가 더 빨라졌어요' },
+        ],
+      },
+      'es': {
+        title: 'Novedades',
+        items: [
+          { number: '1', title: 'Los recordatorios ahora son minipruebas de vocabulario' },
+          { number: '2', title: 'Toca la notificación de «recibido» para recortar al instante' },
+          { number: '3', title: 'Compartir con Nuances es más rápido' },
+        ],
+      },
+      'fr': {
+        title: 'Nouveautés',
+        items: [
+          { number: '1', title: 'Les rappels deviennent des quiz de vocabulaire' },
+          { number: '2', title: 'Touchez la notification « reçu » pour recadrer aussitôt' },
+          { number: '3', title: 'Partager vers Nuances est plus rapide' },
+        ],
+      },
+    },
+  },
   '1.3.11': {
     version: '1.3.11',
     title: 'What’s New',
