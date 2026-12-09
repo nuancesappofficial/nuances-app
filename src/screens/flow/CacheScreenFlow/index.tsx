@@ -1111,10 +1111,10 @@ export default function CacheScreenFlow({ navigation, onRequestClose }: Props) {
     );
   }, [isCacheFocused, stackCards, visibleCacheIds.length]);
 
-  // Share receipt tapped: once the shared image is imported and on top of the
-  // stack, swipe it right for the user so the cropper opens.
+  // Share receipt tapped: as soon as the shared image is imported, open it in
+  // the cropper (the same cropper a right swipe opens), without the card stack
+  // or a swipe animation in between.
   const [shareReceiptOpenSeq, setShareReceiptOpenSeq] = useState(0);
-  const [autoSwipeRightItemId, setAutoSwipeRightItemId] = useState<string | null>(null);
   useEffect(
     () => subscribeShareReceiptOpen(() => setShareReceiptOpenSeq((prev) => prev + 1)),
     []
@@ -1126,7 +1126,7 @@ export default function CacheScreenFlow({ navigation, onRequestClose }: Props) {
       clearPendingShareReceiptOpen();
       return;
     }
-    if (!isCacheFocused || !isCacheTabActive || showAddModal || showUploadCropper) return;
+    if (showAddModal || showUploadCropper) return;
     const targetId = pickShareReceiptCard(
       cards.map((card) => ({
         id: card.id,
@@ -1138,20 +1138,18 @@ export default function CacheScreenFlow({ navigation, onRequestClose }: Props) {
       })),
       request
     );
-    if (!targetId || stackCards[stackCards.length - 1]?.id !== targetId) return;
+    const target = targetId ? cards.find((card) => card.id === targetId) : undefined;
+    if (!target) return;
+    const imageUri =
+      target.cachedItem.imageStoragePath ||
+      target.cachedItem.mediaUri ||
+      target.cachedItem.contentUrl ||
+      target.imageUri ||
+      null;
     clearPendingShareReceiptOpen();
-    setAutoSwipeRightItemId(targetId);
-  }, [
-    appTour.isActive,
-    cards,
-    isCacheFocused,
-    isCacheTabActive,
-    shareReceiptOpenSeq,
-    showAddModal,
-    showUploadCropper,
-    stackCards,
-  ]);
-  const handleAutoSwipeStarted = React.useCallback(() => setAutoSwipeRightItemId(null), []);
+    if (!imageUri) return;
+    openCropperForSwipeImage({ item: target.cachedItem, imageUri, imageSize: null });
+  }, [appTour.isActive, cards, openCropperForSwipeImage, shareReceiptOpenSeq, showAddModal, showUploadCropper]);
 
   const isTodayUploadObscured = cards.length > 0;
 
@@ -1497,8 +1495,6 @@ export default function CacheScreenFlow({ navigation, onRequestClose }: Props) {
           uiLanguage={uiLanguage}
           deletionLocked={appTour.isActive}
           tourCreateActive={appTour.step === 'STEP_5_PROCESS_CACHE_CARD'}
-          autoSwipeRightItemId={autoSwipeRightItemId}
-          onAutoSwipeStarted={handleAutoSwipeStarted}
         />
       </View>
 

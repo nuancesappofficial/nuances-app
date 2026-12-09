@@ -1,5 +1,5 @@
-// Tapping a share receipt notification opens the shared image in the cropper,
-// as if the user had swiped its cache card right. The tap can arrive before the
+// Tapping a share receipt notification opens the shared image straight in the
+// cropper (the one a right swipe opens), without showing the card stack. The tap can arrive before the
 // share is imported into the cache, so the request waits here until the card
 // shows up (or gives up after a while).
 // Dependency-free so it can be unit-tested in plain Node.
