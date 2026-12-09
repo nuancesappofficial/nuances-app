@@ -9,11 +9,13 @@ import { loadQuizReviewedCardIds } from '../../features/deck/cardDetailSeen';
 import { cancelRetiredNotifications } from '../../features/notifications/retiredNotifications';
 import { getCurrentSessionUserId } from '../auth/userIdentity';
 import { loadUserSettings, saveUserSettings, type AIReplyLanguage } from '../settings/userSettings';
+import { buildCardQuizCopy, pickQuizCards } from '../../features/notifications/cardQuizNotification';
 
 const REMINDER_MORNING_ID = 'nuances-reminder-morning';
 const REMINDER_EVENING_ID = 'nuances-reminder-evening';
 const LAST_ACTIVE_AT_KEY = 'nuances_reminders_last_active_at_v1';
 const SOFT_PROMPTED_AT_KEY = 'nuances_reminders_soft_prompted_at_v1';
+const LAST_QUIZ_CARD_IDS_KEY = 'nuances_reminders_last_quiz_card_ids_v1';
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 const MORNING_HOUR = 9;
 const MORNING_MINUTE = 30;
@@ -28,11 +30,6 @@ type PendingReminderCounts = {
   newWordsCount: number;
 };
 
-type ReminderCopy = {
-  title: string;
-  body: string;
-};
-
 type EvaluateOptions = {
   allowSoftPrompt?: boolean;
   markAppActive?: boolean;
@@ -43,126 +40,6 @@ function toDayKey(input: Date): string {
   const month = `${input.getMonth() + 1}`.padStart(2, '0');
   const day = `${input.getDate()}`.padStart(2, '0');
   return `${year}-${month}-${day}`;
-}
-
-function notificationTitle(_language: AIReplyLanguage): string {
-  return 'Nuances';
-}
-
-function bodyForCounts(language: AIReplyLanguage, counts: PendingReminderCounts): string {
-  const { cacheCount, newWordsCount } = counts;
-  if (language === 'zh-CN') {
-    if (cacheCount > 0 && newWordsCount > 0) return `${cacheCount} 张笔记和 ${newWordsCount} 个新词还在等你。`;
-    if (cacheCount > 0) return `你有 ${cacheCount} 张笔记还在 Nuances 等处理。`;
-    return `${newWordsCount} 个新词还没快速测验。`;
-  }
-  if (language === 'zh-TW') {
-    if (cacheCount > 0 && newWordsCount > 0) return `${cacheCount} 張筆記和 ${newWordsCount} 個新字還在等你。`;
-    if (cacheCount > 0) return `你有 ${cacheCount} 張筆記還在 Nuances 等處理。`;
-    return `${newWordsCount} 個新字還沒快速測驗。`;
-  }
-  if (language === 'ja') {
-    if (cacheCount > 0 && newWordsCount > 0) return `${cacheCount}件のメモと${newWordsCount}個の新しい単語が待っています。`;
-    if (cacheCount > 0) return `Nuancesに未整理のメモが${cacheCount}件あります。`;
-    return `${newWordsCount}個の新しい単語がクイッククイズを待っています。`;
-  }
-  if (language === 'ko') {
-    if (cacheCount > 0 && newWordsCount > 0) return `메모 ${cacheCount}개와 새 단어 ${newWordsCount}개가 기다리고 있어요.`;
-    if (cacheCount > 0) return `Nuances에 정리할 메모가 ${cacheCount}개 있어요.`;
-    return `새 단어 ${newWordsCount}개가 빠른 퀴즈를 기다리고 있어요.`;
-  }
-  if (language === 'es') {
-    if (cacheCount > 0 && newWordsCount > 0) return `Tienes ${cacheCount} notas y ${newWordsCount} palabras nuevas pendientes.`;
-    if (cacheCount > 0) return `Tienes ${cacheCount} notas pendientes en Nuances.`;
-    return `${newWordsCount} palabras nuevas esperan un quiz rápido.`;
-  }
-  if (language === 'fr') {
-    if (cacheCount > 0 && newWordsCount > 0) return `${cacheCount} notes et ${newWordsCount} nouveaux mots vous attendent.`;
-    if (cacheCount > 0) return `${cacheCount} notes vous attendent dans Nuances.`;
-    return `${newWordsCount} nouveaux mots attendent un quiz rapide.`;
-  }
-  if (cacheCount > 0 && newWordsCount > 0) return `${cacheCount} notes and ${newWordsCount} new words are waiting.`;
-  if (cacheCount > 0) return `You have ${cacheCount} notes waiting in Nuances.`;
-  return `${newWordsCount} new words are waiting for a quick quiz.`;
-}
-
-function newInputPrompt(language: AIReplyLanguage, date: Date): ReminderCopy {
-  const index = date.getDate() % 4;
-  if (language === 'zh-CN') {
-    return {
-      title: '今天想学什么？',
-      body: [
-        '看到值得记下的，就分享给 Nuances。',
-        '丢一段文字或一张图片给我，我帮你收着。',
-        '今天学到新东西了吗？放进 Nuances 吧。',
-        '下一个想记住的内容，交给我。',
-      ][index],
-    };
-  }
-  if (language === 'zh-TW') {
-    return {
-      title: '今天想學什麼？',
-      body: [
-        '看到值得記下的，就分享給 Nuances。',
-        '丟一段文字或一張圖片給我，我幫你收著。',
-        '今天學到新東西了嗎？放進 Nuances 吧。',
-        '下一個想記住的內容，交給我。',
-      ][index],
-    };
-  }
-  if (language === 'ja') {
-    return {
-      title: '今日は何を残しますか？',
-      body: [
-        '覚えておきたいものを見つけたら、Nuancesに共有してください。',
-        '文章や画像を送ってください。こちらで預かります。',
-        '今日、新しく学んだことはありますか？Nuancesに残しましょう。',
-        '次に覚えておきたいものは、こちらにお任せください。',
-      ][index],
-    };
-  }
-  if (language === 'ko') {
-    return {
-      title: '오늘은 무엇을 담아 둘까요?',
-      body: [
-        '기억해 두고 싶은 내용을 발견하면 Nuances로 공유하세요.',
-        '텍스트나 이미지 하나를 보내 주세요. 제가 보관해 둘게요.',
-        '오늘 새로 배운 게 있나요? Nuances에 담아 두세요.',
-        '다음에 기억하고 싶은 내용은 저한테 맡기세요.',
-      ][index],
-    };
-  }
-  if (language === 'es') {
-    return {
-      title: '¿Qué quieres guardar hoy?',
-      body: [
-        'Cuando encuentres algo que quieras recordar, compártelo con Nuances.',
-        'Envíame un texto o una imagen y te lo guardo.',
-        '¿Has aprendido algo nuevo hoy? Guárdalo en Nuances.',
-        'Déjame lo próximo que quieras recordar.',
-      ][index],
-    };
-  }
-  if (language === 'fr') {
-    return {
-      title: 'Que voulez-vous garder aujourd’hui ?',
-      body: [
-        'Quand vous trouvez quelque chose à retenir, partagez-le avec Nuances.',
-        'Envoyez-moi un texte ou une image, je vous le garde.',
-        'Vous avez appris quelque chose aujourd’hui ? Gardez-le dans Nuances.',
-        'Confiez-moi la prochaine chose que vous voulez retenir.',
-      ][index],
-    };
-  }
-  return {
-    title: 'What will you learn today?',
-    body: [
-      'Found something worth remembering? Share it with Nuances.',
-      'Send me a piece of text or an image. I’ll hold onto it.',
-      'Learned something new today? Save it to Nuances.',
-      'Leave the next thing you want to remember to me.',
-    ][index],
-  };
 }
 
 function softPromptCopy(language: AIReplyLanguage): { title: string; body: string; allow: string; later: string; settingsLater: string } {
@@ -343,36 +220,51 @@ async function ensurePermission(language: AIReplyLanguage, allowSoftPrompt: bool
   });
 }
 
-async function scheduleReminderNotifications(counts: PendingReminderCounts, language: AIReplyLanguage): Promise<void> {
+async function loadQuizCards(): Promise<Card[]> {
+  const userId = await getCurrentSessionUserId();
+  if (!userId) return [];
+  return database
+    .get<Card>('cards')
+    .query(Q.where('user_id', userId), Q.where('deleted_at', null))
+    .fetch();
+}
+
+async function loadLastQuizCardIds(): Promise<Set<string>> {
+  try {
+    const raw = await AsyncStorage.getItem(LAST_QUIZ_CARD_IDS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+// Each window quizzes the user on a random card of their own.
+async function scheduleReminderNotifications(language: AIReplyLanguage): Promise<void> {
   await cancelReminderNotifications();
 
   const now = new Date();
   const lastActiveRaw = await AsyncStorage.getItem(LAST_ACTIVE_AT_KEY);
   const lastActiveAt = lastActiveRaw ? new Date(lastActiveRaw).getTime() : now.getTime();
-  const hasPending = counts.cacheCount > 0 || counts.newWordsCount > 0;
-  const windows = upcomingReminderWindows(now).filter(
-    ({ window }) => hasPending || window === 'evening'
-  );
+  const [cards, lastQuizCardIds] = await Promise.all([loadQuizCards(), loadLastQuizCardIds()]);
+  const windows = upcomingReminderWindows(now)
+    .filter(({ date }) => date.getTime() - lastActiveAt >= TWO_HOURS_MS);
+  const quizCards = pickQuizCards(cards, windows.length, Math.random, lastQuizCardIds);
+  // No cards yet: nothing to quiz on, so no reminder.
+  if (quizCards.length === 0) return;
+
+  await AsyncStorage.setItem(LAST_QUIZ_CARD_IDS_KEY, JSON.stringify(quizCards.map((card) => card.id)));
 
   await Promise.all(
-    windows.map(async ({ id, date }) => {
-      if (date.getTime() - lastActiveAt < TWO_HOURS_MS) return;
-      const copy = hasPending
-        ? { title: notificationTitle(language), body: bodyForCounts(language, counts) }
-        : newInputPrompt(language, date);
-      const target = counts.cacheCount > 0 || !hasPending ? 'cache' : 'deck';
+    windows.map(async ({ id, date }, index) => {
+      const card = quizCards[index % quizCards.length];
+      const copy = buildCardQuizCopy(card, language);
       await Notifications.scheduleNotificationAsync({
         identifier: id,
         content: {
           title: copy.title,
-          body: copy.body,
           sound: true,
-          data: {
-            kind: 'nuances-reminder',
-            cacheCount: counts.cacheCount,
-            newWordsCount: counts.newWordsCount,
-            target,
-          },
+          data: { kind: 'nuances-reminder', target: 'card', cardId: card.id },
         },
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DATE,
@@ -435,7 +327,7 @@ const ReminderNotificationService = {
       return counts;
     }
 
-    await scheduleReminderNotifications(counts, settings.aiReplyLanguage);
+    await scheduleReminderNotifications(settings.aiReplyLanguage);
     return counts;
   },
 

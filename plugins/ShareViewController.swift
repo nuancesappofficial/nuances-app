@@ -18,17 +18,17 @@ class ShareViewController: UIViewController {
     private let receiptNotificationID = "nuances-share-receipt-\(UUID().uuidString)"
 
     private let uiLanguageKey = "nuances_ui_language"
-    // Upper bound for keeping the sheet open while the receipt request is
-    // handed to the notification daemon (normally ~20ms).
-    private let receiptHandoffTimeout: TimeInterval = 1.0
+    // The sheet closes this long after the haptic, so its second tap plays.
+    // The receipt request keeps the process alive on its own (see
+    // keepAliveUntilDone), so closing never waits on the notification daemon.
+    private let closeDelayAfterHaptics: TimeInterval = 0.15
     // Main queue only. Fetched once, as soon as the extension loads.
     private var notificationAuthorizationStatus: UNAuthorizationStatus?
     private var notificationAuthorizationWaiters: [(UNAuthorizationStatus) -> Void] = []
     // Photos: the receipt (two haptic taps + notification) goes out the moment the
     // share is accepted, while the images keep processing. Main queue only.
     private var didPostEarlyReceipt = false
-    private var earlyReceiptHandedOff = false
-    private var onEarlyReceiptHandedOff: (() -> Void)?
+    private var earlyReceiptPostedAt: Date?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -575,81 +575,74 @@ class ShareViewController: UIViewController {
     private func postEarlyReceipt() {
         guard !didPostEarlyReceipt else { return }
         didPostEarlyReceipt = true
-        let startedAt = Date()
+        earlyReceiptPostedAt = Date()
         playReceiptHaptics()
-        scheduleNativeReceiptNotification(message: shareReceiptMessage(), acceptedCount: 0) { [weak self] in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                NSLog("[NuancesShareExtension] timing: early receipt handed off after \(Int(Date().timeIntervalSince(startedAt) * 1000))ms")
-                self.earlyReceiptHandedOff = true
-                self.onEarlyReceiptHandedOff?()
-                self.onEarlyReceiptHandedOff = nil
-            }
+        scheduleNativeReceiptNotification(message: shareReceiptMessage(), acceptedCount: 0)
+    }
+
+    /// Closes the sheet once the second haptic tap (played at `hapticsAt`) is done.
+    private func closeAfterHaptics(success: Bool, hapticsAt: Date) {
+        let remaining = max(0, closeDelayAfterHaptics - Date().timeIntervalSince(hapticsAt))
+        DispatchQueue.main.asyncAfter(deadline: .now() + remaining) {
+            self.closeExtension(success: success)
         }
     }
 
-    /// Everything was saved and the early receipt already said so: just close,
-    /// once that receipt has reached the notification daemon.
-    private func closeAfterEarlyReceipt() {
-        if earlyReceiptHandedOff {
-            closeExtension(success: true)
-            return
-        }
-        onEarlyReceiptHandedOff = { [weak self] in self?.closeExtension(success: true) }
-        scheduleCloseFallback(after: receiptHandoffTimeout)
-    }
     private func postNativeReceiptThenClose(success: Bool, acceptedCount: Int = 1, message: String? = nil) {
         DispatchQueue.main.async {
             guard !self.didCloseExtension else { return }
             guard success else {
-                guard let message = message else {
-                    self.closeExtension(success: false)
-                    return
+                // Failure notice (replaces an early receipt in place): no success haptic.
+                if let message = message {
+                    self.scheduleNativeReceiptNotification(message: message, acceptedCount: 0)
                 }
-                // Failure notice: no success haptic.
-                let startedAt = Date()
-                self.scheduleNativeReceiptNotification(message: message, acceptedCount: 0) {
-                    self.closeAfterReceiptHandoff(success: false, startedAt: startedAt)
-                }
-                self.scheduleCloseFallback(after: self.receiptHandoffTimeout, success: false)
+                self.closeExtension(success: false)
                 return
             }
 
             // Already acknowledged at the start and nothing changed: just close.
             if self.didPostEarlyReceipt && (message == nil || message == self.shareReceiptMessage()) {
-                self.closeAfterEarlyReceipt()
+                self.closeAfterHaptics(success: true, hapticsAt: self.earlyReceiptPostedAt ?? Date())
                 return
             }
 
-            let startedAt = Date()
             self.scheduleNativeReceiptNotification(
                 message: message ?? self.shareReceiptMessage(),
                 acceptedCount: acceptedCount
-            ) {
-                self.closeAfterReceiptHandoff(success: true, startedAt: startedAt)
-            }
-
+            )
             // Haptics: already played at the start for photos; otherwise now.
             if !self.didPostEarlyReceipt {
                 self.playReceiptHaptics()
+                self.closeAfterHaptics(success: true, hapticsAt: Date())
+            } else {
+                self.closeAfterHaptics(success: true, hapticsAt: self.earlyReceiptPostedAt ?? Date())
             }
-
-            // Delivery is best-effort: never hold the sheet longer than this.
-            self.scheduleCloseFallback(after: self.receiptHandoffTimeout)
         }
     }
 
-    /// Close only once the receipt request has reached the notification daemon.
-    /// Closing first lets iOS suspend the extension with the request still
-    /// in flight, so the banner only appears when the extension next runs.
-    /// Still waits at least 0.15s so the second haptic tap plays.
-    private func closeAfterReceiptHandoff(success: Bool, startedAt: Date) {
-        DispatchQueue.main.async {
-            let remaining = max(0, 0.15 - Date().timeIntervalSince(startedAt))
-            NSLog("[NuancesShareExtension] receipt handed off after \(Int(Date().timeIntervalSince(startedAt) * 1000))ms")
-            DispatchQueue.main.asyncAfter(deadline: .now() + remaining) {
-                self.closeExtension(success: success)
+    /// Keeps the process running, even after the sheet has closed, until `work`
+    /// calls its completion (or 5s pass). Before 1.3.7 the sheet closed on a
+    /// blind 150ms timer and iOS could suspend the extension with the receipt
+    /// still in flight; since then the sheet waited for the daemon instead
+    /// (up to 1s on a cold start), which made sharing feel slow. This keeps
+    /// both: the sheet closes right away and the receipt still gets delivered.
+    private func keepAliveUntilDone(_ reason: String, _ work: (@escaping () -> Void) -> Void) {
+        let done = DispatchSemaphore(value: 0)
+        ProcessInfo.processInfo.performExpiringActivity(withReason: reason) { expired in
+            if expired {
+                done.signal()
+                return
             }
+            _ = done.wait(timeout: .now() + 5)
+        }
+        let lock = NSLock()
+        var finished = false
+        work {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !finished else { return }
+            finished = true
+            done.signal()
         }
     }
 
@@ -674,9 +667,15 @@ class ShareViewController: UIViewController {
         }
     }
 
-    /// Must be called on the main queue. `completion` runs once the request
-    /// was accepted or skipped.
-    private func scheduleNativeReceiptNotification(message: String, acceptedCount: Int, completion: @escaping () -> Void) {
+    /// Must be called on the main queue. Delivery is best-effort and outlives
+    /// the sheet: the process stays up until the request was accepted or skipped.
+    private func scheduleNativeReceiptNotification(message: String, acceptedCount: Int) {
+        keepAliveUntilDone("Nuances share receipt") { completion in
+            self.addReceiptNotification(message: message, acceptedCount: acceptedCount, completion: completion)
+        }
+    }
+
+    private func addReceiptNotification(message: String, acceptedCount: Int, completion: @escaping () -> Void) {
         let center = UNUserNotificationCenter.current()
         let schedule: () -> Void = {
             let content = UNMutableNotificationContent()

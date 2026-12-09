@@ -42,6 +42,9 @@ type Props = {
   uiLanguage: UILanguage;
   deletionLocked?: boolean;
   tourCreateActive?: boolean;
+  /** Swipe this card right on its own once it is the top card (share receipt tap). */
+  autoSwipeRightItemId?: string | null;
+  onAutoSwipeStarted?: () => void;
 };
 
 export default function CacheStackUI({
@@ -56,6 +59,8 @@ export default function CacheStackUI({
   uiLanguage,
   deletionLocked = false,
   tourCreateActive = false,
+  autoSwipeRightItemId = null,
+  onAutoSwipeStarted,
 }: Props) {
   const topCardDragX = useSharedValue(0);
   const swipeSeqRef = React.useRef(0);
@@ -159,6 +164,16 @@ export default function CacheStackUI({
     },
     [topCard]
   );
+
+  React.useEffect(() => {
+    if (!autoSwipeRightItemId || topCard?.id !== autoSwipeRightItemId) return;
+    // Let the card land (entrance animation) before it flies off to the right.
+    const timer = setTimeout(() => {
+      onAutoSwipeStarted?.();
+      triggerTopCardSwipe('right');
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [autoSwipeRightItemId, onAutoSwipeStarted, topCard?.id, triggerTopCardSwipe]);
 
   const handleCreatePress = React.useCallback(() => {
     triggerActionTapHaptic('right');

@@ -114,17 +114,21 @@ class ShareViewController: UIViewController {
     private let maxImageEdge: CGFloat = 1920.0
     private var didCloseExtension = false
     private var didPresentOpenAppPrompt = false
-    private let slowLoadingNoticeDelay: TimeInterval = 1.5
     // One id per share, so a later message replaces the earlier one in place.
     private let receiptNotificationID = "nuances-share-receipt-\(UUID().uuidString)"
 
     private let uiLanguageKey = "nuances_ui_language"
-    // Upper bound for keeping the sheet open while the receipt request is
-    // handed to the notification daemon (normally ~20ms).
-    private let receiptHandoffTimeout: TimeInterval = 1.0
+    // The sheet closes this long after the haptic, so its second tap plays.
+    // The receipt request keeps the process alive on its own (see
+    // keepAliveUntilDone), so closing never waits on the notification daemon.
+    private let closeDelayAfterHaptics: TimeInterval = 0.15
     // Main queue only. Fetched once, as soon as the extension loads.
     private var notificationAuthorizationStatus: UNAuthorizationStatus?
     private var notificationAuthorizationWaiters: [(UNAuthorizationStatus) -> Void] = []
+    // Photos: the receipt (two haptic taps + notification) goes out the moment the
+    // share is accepted, while the images keep processing. Main queue only.
+    private var didPostEarlyReceipt = false
+    private var earlyReceiptPostedAt: Date?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -300,21 +304,10 @@ class ShareViewController: UIViewController {
         let finalizationQueue = DispatchQueue(label: "com.nuances.shareExtension.imageFinalization")
         let dispatchGroup = DispatchGroup()
         var didFinalize = false
-        var didPostLoadingNotice = false // main queue only
 
-        // Only when loading is slow (e.g. originals still in iCloud): say it was
-        // received but is still loading. The final message replaces it in place.
-        DispatchQueue.main.asyncAfter(deadline: .now() + slowLoadingNoticeDelay) { [weak self] in
-            guard let self = self, !self.didCloseExtension else { return }
-            guard !finalizationQueue.sync(execute: { didFinalize }) else { return }
-            didPostLoadingNotice = true
-            NSLog("[NuancesShareExtension] images still loading after \(self.slowLoadingNoticeDelay)s, posting loading notice")
-            self.scheduleNativeReceiptNotification(
-                message: ShareReceiptCopy.loading(for: self.currentUILanguage()),
-                acceptedCount: 0,
-                completion: {}
-            )
-        }
+        // Acknowledge right away: loading and re-encoding photos can take a while
+        // (originals in iCloud, many photos), and the receipt should feel instant.
+        postEarlyReceipt()
 
         let finalize: (String) -> Void = { [weak self] reason in
             finalizationQueue.async {
@@ -325,7 +318,7 @@ class ShareViewController: UIViewController {
                     let elapsedMs = Int(Date().timeIntervalSince(startedAt) * 1000)
                     let language = self.currentUILanguage()
                     guard !finalImages.isEmpty, self.saveImagesToSharedStorage(finalImages) else {
-                        NSLog("[NuancesShareExtension] no image items saved, reason: \(reason), loadingNotice: \(didPostLoadingNotice), \(elapsedMs)ms")
+                        NSLog("[NuancesShareExtension] no image items saved, reason: \(reason), \(elapsedMs)ms")
                         self.postNativeReceiptThenClose(
                             success: false,
                             acceptedCount: 0,
@@ -336,7 +329,7 @@ class ShareViewController: UIViewController {
                     let message = finalImages.count < totalCount
                         ? ShareReceiptCopy.partial(for: language, saved: finalImages.count, total: totalCount)
                         : ShareReceiptCopy.message(for: language)
-                    NSLog("[NuancesShareExtension] saved image items: \(finalImages.count)/\(totalCount), reason: \(reason), loadingNotice: \(didPostLoadingNotice), \(elapsedMs)ms")
+                    NSLog("[NuancesShareExtension] saved image items: \(finalImages.count)/\(totalCount), reason: \(reason), \(elapsedMs)ms")
                     self.postNativeReceiptThenClose(success: true, acceptedCount: finalImages.count, message: message)
                 }
             }
@@ -397,62 +390,61 @@ class ShareViewController: UIViewController {
             completeOnce(nil)
         }
 
-        // Fast path: read the file and let ImageIO decode straight to the
-        // target size, then encode once. The old path decoded the full-size
-        // image, re-encoded it, decoded it again, resized and encoded again.
-        if let typeIdentifier = preferredImageTypeIdentifier(for: provider) {
-            provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { [weak self] url, error in
+        // First choice: the in-memory image the host app prepares for sharing
+        // (what the original, fast version used). Photos hands this over quickly;
+        // asking for the original file instead can wait on the full-size asset
+        // (iCloud download or a full export) and held the receipt back.
+        if provider.canLoadObject(ofClass: UIImage.self) {
+            let startedAt = Date()
+            provider.loadObject(ofClass: UIImage.self) { [weak self] object, error in
                 guard let self = self else {
                     completeOnce(nil)
                     return
                 }
-                // The file is only valid inside this handler, so read it here.
-                if let url = url, let data = self.downsampledJPEG(at: url) {
+                if let image = object as? UIImage,
+                   let resized = self.compressAndResizeImage(image),
+                   let data = resized.jpegData(compressionQuality: 0.85) {
+                    NSLog("[NuancesShareExtension] timing: UIImage path \(Int(Date().timeIntervalSince(startedAt) * 1000))ms")
                     completeOnce(data)
-                    return
-                }
-                if let error = error {
-                    NSLog("[NuancesShareExtension] loadFileRepresentation failed: \(error.localizedDescription)")
-                }
-                self.loadShareableJPEGFromObject(provider, completion: completeOnce)
-            }
-            return
-        }
-
-        loadShareableJPEGFromObject(provider, completion: completeOnce)
-    }
-
-    /// Fallback for providers that only hand over an in-memory image.
-    private func loadShareableJPEGFromObject(_ provider: NSItemProvider, completion: @escaping (Data?) -> Void) {
-        let encode: (UIImage?) -> Data? = { [weak self] image in
-            guard let self = self, let image = image,
-                  let resized = self.compressAndResizeImage(image) else { return nil }
-            return resized.jpegData(compressionQuality: 0.85)
-        }
-        let typeIdentifier = preferredImageTypeIdentifier(for: provider) ?? UTType.image.identifier
-
-        if provider.canLoadObject(ofClass: UIImage.self) {
-            provider.loadObject(ofClass: UIImage.self) { [weak self] object, error in
-                if let data = encode(object as? UIImage) {
-                    completion(data)
                     return
                 }
                 if let error = error {
                     NSLog("[NuancesShareExtension] loadObject UIImage failed: \(error.localizedDescription)")
                 }
-                guard let self = self else {
-                    completion(nil)
-                    return
-                }
-                self.loadImageItemData(from: provider, typeIdentifier: typeIdentifier) { data in
-                    completion(encode(data.flatMap(UIImage.init(data:))))
-                }
+                self.loadShareableJPEGFromFile(provider, completion: completeOnce)
             }
             return
         }
 
-        loadImageItemData(from: provider, typeIdentifier: typeIdentifier) { data in
-            completion(encode(data.flatMap(UIImage.init(data:))))
+        loadShareableJPEGFromFile(provider, completion: completeOnce)
+    }
+
+    /// Fallback: read the file and let ImageIO decode straight to the target size.
+    private func loadShareableJPEGFromFile(_ provider: NSItemProvider, completion: @escaping (Data?) -> Void) {
+        let startedAt = Date()
+        let typeIdentifier = preferredImageTypeIdentifier(for: provider) ?? UTType.image.identifier
+        provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { [weak self] url, error in
+            guard let self = self else {
+                completion(nil)
+                return
+            }
+            // The file is only valid inside this handler, so read it here.
+            if let url = url, let data = self.downsampledJPEG(at: url) {
+                NSLog("[NuancesShareExtension] timing: file path \(Int(Date().timeIntervalSince(startedAt) * 1000))ms")
+                completion(data)
+                return
+            }
+            if let error = error {
+                NSLog("[NuancesShareExtension] loadFileRepresentation failed: \(error.localizedDescription)")
+            }
+            self.loadImageItemData(from: provider, typeIdentifier: typeIdentifier) { data in
+                guard let image = data.flatMap(UIImage.init(data:)),
+                      let resized = self.compressAndResizeImage(image) else {
+                    completion(nil)
+                    return
+                }
+                completion(resized.jpegData(compressionQuality: 0.85))
+            }
         }
     }
 
@@ -665,65 +657,92 @@ class ShareViewController: UIViewController {
     }
 
     // MARK: - Native receipt notification
+    private func playReceiptHaptics() {
+        // Apple Pay style double tap. Two separate generators, each prepared, so the
+        // second tap is not swallowed.
+        let firstImpact = UIImpactFeedbackGenerator(style: .medium)
+        firstImpact.prepare()
+        firstImpact.impactOccurred()
+
+        let secondImpact = UIImpactFeedbackGenerator(style: .medium)
+        secondImpact.prepare()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            secondImpact.impactOccurred()
+        }
+    }
+
+    /// Haptics + receipt notification at once. Main queue only.
+    private func postEarlyReceipt() {
+        guard !didPostEarlyReceipt else { return }
+        didPostEarlyReceipt = true
+        earlyReceiptPostedAt = Date()
+        playReceiptHaptics()
+        scheduleNativeReceiptNotification(message: shareReceiptMessage(), acceptedCount: 0)
+    }
+
+    /// Closes the sheet once the second haptic tap (played at `hapticsAt`) is done.
+    private func closeAfterHaptics(success: Bool, hapticsAt: Date) {
+        let remaining = max(0, closeDelayAfterHaptics - Date().timeIntervalSince(hapticsAt))
+        DispatchQueue.main.asyncAfter(deadline: .now() + remaining) {
+            self.closeExtension(success: success)
+        }
+    }
+
     private func postNativeReceiptThenClose(success: Bool, acceptedCount: Int = 1, message: String? = nil) {
         DispatchQueue.main.async {
             guard !self.didCloseExtension else { return }
             guard success else {
-                guard let message = message else {
-                    self.closeExtension(success: false)
-                    return
+                // Failure notice (replaces an early receipt in place): no success haptic.
+                if let message = message {
+                    self.scheduleNativeReceiptNotification(message: message, acceptedCount: 0)
                 }
-                // Failure notice: no success haptic.
-                let startedAt = Date()
-                self.scheduleNativeReceiptNotification(message: message, acceptedCount: 0) {
-                    self.closeAfterReceiptHandoff(success: false, startedAt: startedAt)
-                }
-                self.scheduleCloseFallback(after: self.receiptHandoffTimeout, success: false)
+                self.closeExtension(success: false)
                 return
             }
 
-            let startedAt = Date()
+            // Already acknowledged at the start and nothing changed: just close.
+            if self.didPostEarlyReceipt && (message == nil || message == self.shareReceiptMessage()) {
+                self.closeAfterHaptics(success: true, hapticsAt: self.earlyReceiptPostedAt ?? Date())
+                return
+            }
+
             self.scheduleNativeReceiptNotification(
                 message: message ?? self.shareReceiptMessage(),
                 acceptedCount: acceptedCount
-            ) {
-                self.closeAfterReceiptHandoff(success: true, startedAt: startedAt)
+            )
+            // Haptics: already played at the start for photos; otherwise now.
+            if !self.didPostEarlyReceipt {
+                self.playReceiptHaptics()
+                self.closeAfterHaptics(success: true, hapticsAt: Date())
+            } else {
+                self.closeAfterHaptics(success: true, hapticsAt: self.earlyReceiptPostedAt ?? Date())
             }
-
-            // Apple Pay 風格的成功觸覺回饋（叩-叩）：兩次快速連續的短震動，
-            // 在關閉選單前一刻觸發。通知已設為靜音（sound = nil），避免與此
-            // Haptic 重疊打架。
-            //
-            // 使用兩個獨立的 generator 並各自 prepare()，避免單一 generator
-            // 重用時 prepare 預熱失效導致震動被吞掉（「沒有震動」）。
-            // 第二次震動排程在 closeExtension 之前，確保 extension 關閉前
-            // 兩次都播放（避免「單擊」）。
-            let firstImpact = UIImpactFeedbackGenerator(style: .medium)
-            firstImpact.prepare()
-            firstImpact.impactOccurred()
-
-            let secondImpact = UIImpactFeedbackGenerator(style: .medium)
-            secondImpact.prepare()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                secondImpact.impactOccurred()
-            }
-
-            // Delivery is best-effort: never hold the sheet longer than this.
-            self.scheduleCloseFallback(after: self.receiptHandoffTimeout)
         }
     }
 
-    /// Close only once the receipt request has reached the notification daemon.
-    /// Closing first lets iOS suspend the extension with the request still
-    /// in flight, so the banner only appears when the extension next runs.
-    /// Still waits at least 0.15s so the second haptic tap plays.
-    private func closeAfterReceiptHandoff(success: Bool, startedAt: Date) {
-        DispatchQueue.main.async {
-            let remaining = max(0, 0.15 - Date().timeIntervalSince(startedAt))
-            NSLog("[NuancesShareExtension] receipt handed off after \(Int(Date().timeIntervalSince(startedAt) * 1000))ms")
-            DispatchQueue.main.asyncAfter(deadline: .now() + remaining) {
-                self.closeExtension(success: success)
+    /// Keeps the process running, even after the sheet has closed, until `work`
+    /// calls its completion (or 5s pass). Before 1.3.7 the sheet closed on a
+    /// blind 150ms timer and iOS could suspend the extension with the receipt
+    /// still in flight; since then the sheet waited for the daemon instead
+    /// (up to 1s on a cold start), which made sharing feel slow. This keeps
+    /// both: the sheet closes right away and the receipt still gets delivered.
+    private func keepAliveUntilDone(_ reason: String, _ work: (@escaping () -> Void) -> Void) {
+        let done = DispatchSemaphore(value: 0)
+        ProcessInfo.processInfo.performExpiringActivity(withReason: reason) { expired in
+            if expired {
+                done.signal()
+                return
             }
+            _ = done.wait(timeout: .now() + 5)
+        }
+        let lock = NSLock()
+        var finished = false
+        work {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !finished else { return }
+            finished = true
+            done.signal()
         }
     }
 
@@ -748,9 +767,15 @@ class ShareViewController: UIViewController {
         }
     }
 
-    /// Must be called on the main queue. `completion` runs once the request
-    /// was accepted or skipped.
-    private func scheduleNativeReceiptNotification(message: String, acceptedCount: Int, completion: @escaping () -> Void) {
+    /// Must be called on the main queue. Delivery is best-effort and outlives
+    /// the sheet: the process stays up until the request was accepted or skipped.
+    private func scheduleNativeReceiptNotification(message: String, acceptedCount: Int) {
+        keepAliveUntilDone("Nuances share receipt") { completion in
+            self.addReceiptNotification(message: message, acceptedCount: acceptedCount, completion: completion)
+        }
+    }
+
+    private func addReceiptNotification(message: String, acceptedCount: Int, completion: @escaping () -> Void) {
         let center = UNUserNotificationCenter.current()
         let schedule: () -> Void = {
             let content = UNMutableNotificationContent()

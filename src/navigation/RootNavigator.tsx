@@ -56,6 +56,10 @@ import TutorialHeaderOverlay from '../components/UI/shared/TutorialHeaderOverlay
 import TutorialOverlayMask from '../components/UI/shared/TutorialOverlayMask';
 import { getFirstRunTutorialStartTab } from '../features/tour/firstRunJourney';
 import {
+  normalizeNotificationDateMs,
+  requestShareReceiptOpen,
+} from '../features/cache/shareReceiptAutoOpen';
+import {
   parsePaywallDevLink,
   type DevSamplePronunciation,
 } from '../features/dev/paywallDevLinks';
@@ -1005,6 +1009,30 @@ export default function RootNavigator({
     setTimeout(popDeckRootWhenReady, 280);
   }, [cardsNavigationRef, switchTabImmediately]);
 
+  // Quiz reminder tapped: show the answer, i.e. that card's detail page.
+  const routeToQuizCard = React.useCallback(
+    (cardId: string) => {
+      routeToDeckRoot();
+      let attempts = 0;
+      const openWhenReady = () => {
+        if (!cardsNavigationRef.isReady()) {
+          attempts += 1;
+          if (attempts > 20) return;
+          requestAnimationFrame(openWhenReady);
+          return;
+        }
+        cardsNavigationRef.navigate('CardDetail', {
+          cardId,
+          cardIds: [cardId],
+          headerTitle: 'Nuances',
+        });
+      };
+      // After routeToDeckRoot has popped the deck stack to its root.
+      setTimeout(openWhenReady, 360);
+    },
+    [cardsNavigationRef, routeToDeckRoot]
+  );
+
   React.useEffect(() => {
     const sub = DeviceEventEmitter.addListener(
       TOUR_COMPLETION_GREETING_EVENT,
@@ -1061,9 +1089,27 @@ export default function RootNavigator({
         }
         return;
       }
-      if (getNotificationCacheCount(response) <= 0) return;
+      if (data?.kind === 'nuances-reminder' && data.target === 'card' && typeof data.cardId === 'string') {
+        handledNotificationResponseIdRef.current = requestId;
+        routeToQuizCard(data.cardId);
+        try {
+          Notifications.clearLastNotificationResponse();
+        } catch {
+          // Some runtimes may not expose the native clear hook yet.
+        }
+        return;
+      }
+      const isShareReceipt = data?.kind === 'nuances-share-receipt';
+      // Share receipts always lead to the cache: the instant photo receipt is
+      // posted before anything is saved, so it carries no count.
+      if (!isShareReceipt && getNotificationCacheCount(response) <= 0) return;
 
       handledNotificationResponseIdRef.current = requestId;
+      if (isShareReceipt) {
+        requestShareReceiptOpen(
+          normalizeNotificationDateMs(response?.notification.date, Date.now())
+        );
+      }
       routeToCacheRoot();
       try {
         Notifications.clearLastNotificationResponse();
@@ -1071,7 +1117,7 @@ export default function RootNavigator({
         // Some runtimes may not expose the native clear hook yet.
       }
     },
-    [routeToCacheRoot, routeToDeckRoot]
+    [routeToCacheRoot, routeToDeckRoot, routeToQuizCard]
   );
 
   React.useEffect(() => {

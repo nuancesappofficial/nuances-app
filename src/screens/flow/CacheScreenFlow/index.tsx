@@ -54,6 +54,12 @@ import { useCacheSwipeActions } from './hooks/useCacheSwipeActions';
 import type { TodayUploadSticker } from './hooks/useCacheListDataSource';
 import { resolveCacheCardTransition, areIdListsEqual } from '../../../features/cache/cacheEntranceAnimationPolicy';
 import { toSourceLabel } from '../../../features/cache/cacheSourceLabel';
+import {
+  clearPendingShareReceiptOpen,
+  getPendingShareReceiptOpen,
+  pickShareReceiptCard,
+  subscribeShareReceiptOpen,
+} from '../../../features/cache/shareReceiptAutoOpen';
 import { BUTTON_TOKENS } from '../../../theme/buttonTokens';
 import { DEFAULT_STICKER_FONT_KEY, resolveStickerFont, type StickerFontKey } from '../../../theme/stickerFonts';
 import {
@@ -1104,6 +1110,49 @@ export default function CacheScreenFlow({ navigation, onRequestClose }: Props) {
       `[FirstRunTrace] cache_stack.render isCacheFocused=${isCacheFocused} visibleIds=${visibleCacheIds.length} stackCards=${stackCards.length} defaultInStack=${stackCards.some((c) => c.isDefaultExperienceCard)} topIsDefault=${stackCards[stackCards.length - 1]?.isDefaultExperienceCard ?? false}`
     );
   }, [isCacheFocused, stackCards, visibleCacheIds.length]);
+
+  // Share receipt tapped: once the shared image is imported and on top of the
+  // stack, swipe it right for the user so the cropper opens.
+  const [shareReceiptOpenSeq, setShareReceiptOpenSeq] = useState(0);
+  const [autoSwipeRightItemId, setAutoSwipeRightItemId] = useState<string | null>(null);
+  useEffect(
+    () => subscribeShareReceiptOpen(() => setShareReceiptOpenSeq((prev) => prev + 1)),
+    []
+  );
+  useEffect(() => {
+    const request = getPendingShareReceiptOpen();
+    if (!request) return;
+    if (appTour.isActive) {
+      clearPendingShareReceiptOpen();
+      return;
+    }
+    if (!isCacheFocused || !isCacheTabActive || showAddModal || showUploadCropper) return;
+    const targetId = pickShareReceiptCard(
+      cards.map((card) => ({
+        id: card.id,
+        createdAtMs: card.cachedItem.createdAt?.getTime?.() ?? 0,
+        isImage:
+          card.cachedItem.contentType === 'image' ||
+          Boolean(card.cachedItem.mediaUri || card.cachedItem.imageStoragePath),
+        isDefaultExperienceCard: card.isDefaultExperienceCard,
+      })),
+      request
+    );
+    if (!targetId || stackCards[stackCards.length - 1]?.id !== targetId) return;
+    clearPendingShareReceiptOpen();
+    setAutoSwipeRightItemId(targetId);
+  }, [
+    appTour.isActive,
+    cards,
+    isCacheFocused,
+    isCacheTabActive,
+    shareReceiptOpenSeq,
+    showAddModal,
+    showUploadCropper,
+    stackCards,
+  ]);
+  const handleAutoSwipeStarted = React.useCallback(() => setAutoSwipeRightItemId(null), []);
+
   const isTodayUploadObscured = cards.length > 0;
 
   useEffect(() => {
@@ -1448,6 +1497,8 @@ export default function CacheScreenFlow({ navigation, onRequestClose }: Props) {
           uiLanguage={uiLanguage}
           deletionLocked={appTour.isActive}
           tourCreateActive={appTour.step === 'STEP_5_PROCESS_CACHE_CARD'}
+          autoSwipeRightItemId={autoSwipeRightItemId}
+          onAutoSwipeStarted={handleAutoSwipeStarted}
         />
       </View>
 
