@@ -53,6 +53,10 @@ function compareSemver(v1, v2) {
 // 公開商店頁查不到 build 號，repo 裡的 build 號也不是真的（EAS appVersionSource = remote）。
 // 所以公開版只比版號；寫入 1（伺服器不收空值），任何真實 build 都 >= 1，等於不做 build 比對。
 const NO_BUILD_GATE = 1;
+// Paused 2026-12-16 at Jeff's request: the Android forced-update prompt was
+// breaking the app. The remote Android policy was set to 0.0.0 (no prompt).
+// Leave Android alone until Jeff says to resume, then set this to false.
+const ANDROID_UPDATE_PROMPT_PAUSED = true;
 
 async function getLiveAppStoreVersion() {
   try {
@@ -303,9 +307,13 @@ async function main() {
   }
 
   // 2. Check Android Google Play
-  const liveAndroid = await getLiveGooglePlayVersion();
+  const liveAndroid = ANDROID_UPDATE_PROMPT_PAUSED
+    ? { status: 'paused' }
+    : await getLiveGooglePlayVersion();
 
-  if (liveAndroid.status === 'not_public') {
+  if (liveAndroid.status === 'paused') {
+    console.log('[AutoSync] Android update prompt is paused. Skipping Android auto-sync; policy stays as is.');
+  } else if (liveAndroid.status === 'not_public') {
     // 正式版還沒公開：Android 更新通知只看「封閉測試（alpha）」軌道，不看 iOS，也不看內部測試。
     // 不可用本機 build.gradle 的版號代替，那是「剛打包」不是「測試員已能下載」。
     let closed;
