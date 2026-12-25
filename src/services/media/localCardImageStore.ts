@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystemLegacy from 'expo-file-system/legacy';
 import { getCurrentSessionUserId } from '@services/auth/userIdentity';
+import { cardImageFileName, findCardImageFileName } from './localCardImagePath';
 
 const LOCAL_CARD_IMAGE_MAP_KEY = 'local_card_image_map_v1';
 
@@ -62,6 +63,19 @@ async function saveMap(scope: ImageScope, nextMap: Record<string, string>): Prom
   await AsyncStorage.setItem(scope.storageKey, JSON.stringify(nextMap));
 }
 
+const directoryListings = new Map<string, Promise<string[]>>();
+
+/** Files left by earlier launches; listed once, since new files go in the map. */
+function listLocalFiles(scope: ImageScope): Promise<string[]> {
+  const existing = directoryListings.get(scope.directory);
+  if (existing) return existing;
+  const listing = FileSystemLegacy.readDirectoryAsync(scope.directory).catch(
+    () => [] as string[]
+  );
+  directoryListings.set(scope.directory, listing);
+  return listing;
+}
+
 async function ensureLocalDir(scope: ImageScope): Promise<void> {
   const dirInfo = await FileSystemLegacy.getInfoAsync(scope.directory);
   if (!dirInfo.exists) {
@@ -92,7 +106,7 @@ export async function persistLocalCardImage(cardId: string, sourceUri?: string |
   if (!targetInfo.exists) return null;
 
   const map = await loadMap(scope);
-  const nextMap = { ...map, [normalizedCardId]: targetUri };
+  const nextMap = { ...map, [normalizedCardId]: cardImageFileName(targetUri) };
   await saveMap(scope, nextMap);
   return targetUri;
 }
@@ -118,7 +132,7 @@ export async function persistRemoteCardImage(cardId: string, remoteUri?: string 
   const targetInfo = await FileSystemLegacy.getInfoAsync(targetUri);
   if (!targetInfo.exists) return null;
   const map = await loadMap(scope);
-  const nextMap = { ...map, [normalizedCardId]: targetUri };
+  const nextMap = { ...map, [normalizedCardId]: cardImageFileName(targetUri) };
   await saveMap(scope, nextMap);
   return targetUri;
 }
@@ -129,16 +143,24 @@ export async function getLocalCardImageUri(cardId?: string | null): Promise<stri
   const scope = await getImageScope();
   if (!scope) return null;
   const map = await loadMap(scope);
-  const uri = (map[normalizedCardId] || '').trim();
-  if (!uri) return null;
-
-  const fileUri = toFileUri(uri);
-  const info = await FileSystemLegacy.getInfoAsync(fileUri);
-  if (!info.exists) {
-    const nextMap = { ...map };
-    delete nextMap[normalizedCardId];
-    await saveMap(scope, nextMap);
-    return null;
+  const savedName = cardImageFileName(map[normalizedCardId] || '');
+  if (savedName) {
+    const fileUri = `${scope.directory}${savedName}`;
+    if ((await FileSystemLegacy.getInfoAsync(fileUri)).exists) return fileUri;
   }
-  return fileUri;
+
+  // Older versions dropped the map entry when the folder moved. The file itself
+  // is still in this user's directory, so look for it before using the cloud.
+  const recoveredName = findCardImageFileName(await listLocalFiles(scope), normalizedCardId);
+  const recoveredUri = recoveredName ? `${scope.directory}${recoveredName}` : null;
+  const recovered = Boolean(
+    recoveredUri && (await FileSystemLegacy.getInfoAsync(recoveredUri)).exists
+  );
+  if (recovered || savedName) {
+    const nextMap = { ...(await loadMap(scope)) };
+    if (recovered && recoveredName) nextMap[normalizedCardId] = recoveredName;
+    else delete nextMap[normalizedCardId];
+    await saveMap(scope, nextMap);
+  }
+  return recovered ? recoveredUri : null;
 }

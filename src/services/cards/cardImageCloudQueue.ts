@@ -4,8 +4,14 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import { database } from '@database/index';
 import type Card from '@database/models/Card';
 import { getCurrentSessionUserId } from '@services/auth/userIdentity';
+import { getLocalCardImageUri } from '@services/media/localCardImageStore';
 import { supabase } from '@services/supabase/client';
 import { markCardSyncDirty, syncWithRetry } from '@services/sync';
+import {
+  cardImageUploadResize,
+  sharedCardImagePath,
+  uploadOncePerPath,
+} from './cardImageUploadPlan';
 
 const QUEUE_KEY_PREFIX = 'nuances_card_image_upload_queue_v1';
 
@@ -71,12 +77,37 @@ async function withQueueLock<T>(userId: string, work: () => Promise<T>): Promise
   }
 }
 
-async function uploadLocalImage(job: CardImageUploadJob): Promise<string> {
+async function uploadLocalImage(
+  job: CardImageUploadJob,
+  uploadedPaths: Set<string>
+): Promise<string> {
   await assertActiveAccount(job.userId);
+  // A job can outlive an app update, which may move the folder in job.localUri.
+  const localUri = (await getLocalCardImageUri(job.cardId)) || job.localUri;
+  const sourceInfo = await FileSystemLegacy.getInfoAsync(localUri, { md5: true });
+  if (!sourceInfo.exists || !sourceInfo.md5) {
+    throw new Error('Card image source is missing or unreadable');
+  }
+  const storagePath = sharedCardImagePath(job.userId, sourceInfo.md5);
+  await uploadOncePerPath(uploadedPaths, storagePath, () =>
+    uploadImageFile(job.userId, localUri, storagePath)
+  );
+  return storagePath;
+}
+
+async function uploadImageFile(
+  userId: string,
+  localUri: string,
+  storagePath: string
+): Promise<void> {
+  const probe = await ImageManipulator.manipulateAsync(localUri, [], {
+    compress: 1,
+    format: ImageManipulator.SaveFormat.JPEG,
+  });
   const normalized = await ImageManipulator.manipulateAsync(
-    job.localUri,
-    [],
-    { compress: 0.92, format: ImageManipulator.SaveFormat.JPEG }
+    probe.uri,
+    cardImageUploadResize(probe.width, probe.height),
+    { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG }
   );
   const base64 = await FileSystemLegacy.readAsStringAsync(normalized.uri, {
     encoding: 'base64',
@@ -88,8 +119,7 @@ async function uploadLocalImage(job: CardImageUploadJob): Promise<string> {
   );
   if (!imageBytes.byteLength) throw new Error('Card image upload payload is empty');
 
-  await assertActiveAccount(job.userId);
-  const storagePath = `${job.userId}/cards/${job.cardId}.jpg`;
+  await assertActiveAccount(userId);
   const { error } = await supabase.storage
     .from('cached-images')
     .upload(storagePath, imageBytes, {
@@ -98,11 +128,11 @@ async function uploadLocalImage(job: CardImageUploadJob): Promise<string> {
       upsert: true,
     });
   if (error) throw error;
-  return storagePath;
 }
 
 async function prepareJobForBatchSync(
-  job: CardImageUploadJob
+  job: CardImageUploadJob,
+  uploadedPaths: Set<string>
 ): Promise<'complete' | 'needs-sync'> {
   await assertActiveAccount(job.userId);
   let card: Card;
@@ -117,7 +147,7 @@ async function prepareJobForBatchSync(
   }
   if (card.deletedAt) return 'complete';
 
-  const storagePath = job.storagePath || await uploadLocalImage(job);
+  const storagePath = job.storagePath || await uploadLocalImage(job, uploadedPaths);
   job.storagePath = storagePath;
   if (card.imageUrl !== storagePath) {
     await database.write(async () => {
@@ -143,10 +173,11 @@ export async function processPendingCardImageUploads(userId: string): Promise<vo
     const jobs = await withQueueLock(normalizedUserId, () => loadQueue(normalizedUserId));
     const remaining: CardImageUploadJob[] = [];
     const jobsNeedingSync: CardImageUploadJob[] = [];
+    const uploadedPaths = new Set<string>();
     for (let index = 0; index < jobs.length; index += 1) {
       const job = jobs[index];
       try {
-        const status = await prepareJobForBatchSync(job);
+        const status = await prepareJobForBatchSync(job, uploadedPaths);
         if (status === 'needs-sync') jobsNeedingSync.push(job);
       } catch (error) {
         console.warn('[CardImageCloudQueue] upload remains pending:', error);
