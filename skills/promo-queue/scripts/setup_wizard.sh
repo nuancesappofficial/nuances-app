@@ -487,7 +487,7 @@ if confirm "要設定 YouTube Shorts 嗎？"; then
   open_url "https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com"
   step "同樣按「啟用」YouTube Analytics API（讀成效用）"
   open_url "https://console.cloud.google.com/auth/overview"
-  step "設定 OAuth 同意畫面：App 名稱「Nuances Poster」、填你的 email、對象選「外部」"
+  step "設定 OAuth 同意畫面：App 名稱「Nuances」（跟 App 的 Google 登入共用專案時，使用者登入會看到這個名稱，不要填 Poster）、填你的 email、對象選「外部」"
   step "「目標對象」頁按「發布應用程式」改成「正式版」"
   note "    一定要改：留在「測試」狀態的話，授權 7 天就失效，排程會停"
   open_url "https://console.cloud.google.com/auth/clients/create"
@@ -506,7 +506,7 @@ stage "YouTube：授權"
 if [[ "$DO_YT" == 1 ]]; then
   say "接下來會打開 Google 登入頁，授權後自動回到這裡（本機 127.0.0.1:8765 接收）。"
   step "選 $CHANNEL 這個國家的 Nuances 頻道（同一個 Google 帳號底下有多個頻道時，在這裡選對的那個）"
-  step "看到「Google 尚未驗證這個應用程式」→ 進階 → 前往 Nuances Poster → 允許"
+  step "看到「Google 尚未驗證這個應用程式」→ 進階 → 前往 Nuances → 允許"
   note "未驗證的 YouTube API 專案也能公開上傳；稽核只有要超過預設配額才需要。"
   pause "準備好就按 Enter 打開授權頁"
   YT_JSON=$(ID="$YT_CLIENT_ID" SEC="$YT_CLIENT_SECRET" py '
