@@ -75,6 +75,7 @@ import {
   saveDeckAlbumPreferences,
   subscribeDeckAlbumPreferences,
 } from '../../../features/deck/albums';
+import { persistAlbumCoverImage } from '../../../features/deck/albumCoverStore';
 import CreateAlbumModalUI from '../../../components/UI/DeckScreenUI/CreateAlbumModalUI';
 import AlbumSettingsModalUI from '../../../components/UI/DeckScreenUI/AlbumSettingsModalUI';
 import { applyDeckAlbumAppearanceUpdate } from '../../../features/deck/albumAppearanceSettings';
@@ -201,24 +202,6 @@ const TTS_VOICE_OPTIONS: Array<{ code: TTSVoice; label: string }> = [
 
 const PREVIEW_GRID_COLUMNS = 3;
 
-const ALBUM_COVER_DIR = FileSystem.documentDirectory
-  ? `${FileSystem.documentDirectory}album-covers/`
-  : '';
-
-async function persistAlbumCoverImage(sourceUri: string): Promise<string> {
-  if (!ALBUM_COVER_DIR) return sourceUri;
-  const dirInfo = await FileSystem.getInfoAsync(ALBUM_COVER_DIR);
-  if (!dirInfo.exists) {
-    await FileSystem.makeDirectoryAsync(ALBUM_COVER_DIR, {
-      intermediates: true,
-    });
-  }
-  const targetUri = `${ALBUM_COVER_DIR}album-cover-${Date.now()}-${Math.random()
-    .toString(36)
-    .slice(2)}.jpg`;
-  await FileSystem.copyAsync({ from: sourceUri, to: targetUri });
-  return targetUri;
-}
 const PREVIEW_GRID_GAP = 10;
 const PREVIEW_PAGE_GAP = 20;
 const STICKER_SCALE_MIN = 75;

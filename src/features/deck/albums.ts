@@ -6,6 +6,11 @@ import { getCurrentSessionUserId } from '@services/auth/userIdentity';
 import type { UILanguage } from '@services/settings/userSettings';
 import { tUI } from '../../i18n/uiLanguage';
 import { resolveAlbumCoverUri } from './albumCoverResolution';
+import {
+  albumCloudSync,
+  scheduleAlbumPreferencesSync,
+  setAlbumPreferencesReplacedHandler,
+} from './albumCloudSyncRuntime';
 
 export type DeckAlbumPreferences = {
   customAlbums: DeckAlbum[];
@@ -29,6 +34,14 @@ type DeckAlbumPreferencesListener = (
 ) => void;
 
 const deckAlbumPreferencesListeners = new Set<DeckAlbumPreferencesListener>();
+
+// Key of the last settings that were really read. A blank save that follows a
+// failed or signed-out read is a loading glitch, not the user clearing albums.
+let lastLoadedPrefsKey: string | null = null;
+let preferencesRevision = 0;
+
+/** Changes on every save, so a slow screen can tell that what it loaded is old. */
+export const getDeckAlbumPreferencesRevision = () => preferencesRevision;
 
 export function subscribeDeckAlbumPreferences(
   listener: DeckAlbumPreferencesListener
@@ -98,6 +111,7 @@ export async function loadDeckAlbumPreferences(
   try {
     const prefsKey = await getDeckAlbumPrefsKey(expectedUserId);
     const raw = await AsyncStorage.getItem(prefsKey);
+    lastLoadedPrefsKey = prefsKey;
     if (!raw) {
       return {
         customAlbums: [],
@@ -165,6 +179,7 @@ export async function loadDeckAlbumPreferences(
     return repaired.prefs;
   } catch (error) {
     console.warn('[DeckAlbums] load preferences failed:', error);
+    lastLoadedPrefsKey = null;
     return {
       customAlbums: [],
       albumNameOverrides: {},
@@ -187,14 +202,29 @@ export async function saveDeckAlbumPreferences(
       customAlbumIds: payload.customAlbums.map((album) => album.id),
     });
   }
-  await AsyncStorage.setItem(
-    `${DECK_ALBUM_PREFS_KEY}:${userId ?? 'guest'}`,
-    JSON.stringify(payload)
-  );
+  const prefsKey = `${DECK_ALBUM_PREFS_KEY}:${userId ?? 'guest'}`;
+  if (userId) {
+    const result = await albumCloudSync.saveLocal(userId, payload, {
+      mayClear: lastLoadedPrefsKey === prefsKey,
+    });
+    if (!result.saved) return;
+    if (result.changed) scheduleAlbumPreferencesSync(userId);
+  } else {
+    await AsyncStorage.setItem(prefsKey, JSON.stringify(payload));
+  }
+  notifyDeckAlbumPreferences(payload, userId ?? undefined);
+}
+
+function notifyDeckAlbumPreferences(payload: DeckAlbumPreferences, userId?: string): void {
+  preferencesRevision += 1;
   deckAlbumPreferencesListeners.forEach((listener) => {
-    listener(payload, userId ?? undefined);
+    listener(payload, userId);
   });
 }
+
+setAlbumPreferencesReplacedHandler(async (userId) => {
+  notifyDeckAlbumPreferences(await loadDeckAlbumPreferences(userId), userId);
+});
 
 export function buildPreviewCards(
   cards: Card[],

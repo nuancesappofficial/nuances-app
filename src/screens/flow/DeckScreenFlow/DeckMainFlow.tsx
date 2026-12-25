@@ -8,7 +8,6 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useSharedValue } from 'react-native-reanimated';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
-import * as FileSystem from 'expo-file-system/legacy';
 import { TabSwipeContext } from '../../../contexts/TabSwipeContext';
 import { useAppTour, TOUR_COMPLETION_GREETING_EVENT } from '../../../contexts/AppTourContext';
 import {
@@ -35,11 +34,13 @@ import {
   ALL_CARDS_ALBUM_ID,
   createCustomAlbum,
   getDeckAlbumDisplayName,
+  getDeckAlbumPreferencesRevision,
   loadDeckAlbumPreferences,
   saveDeckAlbumPreferences,
   subscribeDeckAlbumPreferences,
   type DeckAlbumPreferences,
 } from '../../../features/deck/albums';
+import { persistAlbumCoverImage } from '../../../features/deck/albumCoverStore';
 import { primeAlbumPreload } from '../../../features/deck/albumPreloadCache';
 import { supabase } from '@services/supabase/client';
 import {
@@ -96,7 +97,6 @@ type Props = {
   onPressCacheFab?: () => void;
 };
 
-const ALBUM_COVER_DIR = `${FileSystem.documentDirectory || ''}album-covers/`;
 const LOCAL_CARD_QUERY_TIMEOUT_MS = 8000;
 const CARD_IMAGE_RESOLVE_BATCH_SIZE = 12;
 
@@ -121,21 +121,6 @@ function hasQuizUsableCard(card: Card): boolean {
     (card.definition || '').trim() ||
     (card.contextualExplanation || '').trim()
   );
-}
-
-async function persistAlbumCoverImage(sourceUri: string): Promise<string> {
-  if (!ALBUM_COVER_DIR) return sourceUri;
-  const dirInfo = await FileSystem.getInfoAsync(ALBUM_COVER_DIR);
-  if (!dirInfo.exists) {
-    await FileSystem.makeDirectoryAsync(ALBUM_COVER_DIR, {
-      intermediates: true,
-    });
-  }
-  const targetUri = `${ALBUM_COVER_DIR}album-cover-${Date.now()}-${Math.random()
-    .toString(36)
-    .slice(2)}.jpg`;
-  await FileSystem.copyAsync({ from: sourceUri, to: targetUri });
-  return targetUri;
 }
 
 function areObjectsShallowEqual(
@@ -750,6 +735,7 @@ export default function DeckMainFlow({
                 const userId = await getCurrentSessionUserId();
                 if (!active) return;
 
+                const prefsRevision = getDeckAlbumPreferencesRevision();
                 const [
                   pendingHintResult,
                   prefs,
@@ -787,8 +773,8 @@ export default function DeckMainFlow({
                   prev === pendingHintResult ? prev : pendingHintResult
                 );
 
-                // 2. Album preferences
-                if (prefs) {
+                // 2. Album preferences (skip if saved or synced since the read)
+                if (prefs && prefsRevision === getDeckAlbumPreferencesRevision()) {
                   setCustomAlbums((prev) =>
                     JSON.stringify(prev) === JSON.stringify(prefs.customAlbums)
                       ? prev

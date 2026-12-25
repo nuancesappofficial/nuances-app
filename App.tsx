@@ -99,6 +99,7 @@ import {
   rememberGrowthAttributionFromUrl,
 } from './src/services/analytics/growthAnalyticsRuntime';
 import { processPendingCardImageUploads } from './src/services/cards/cardImageCloudQueue';
+import { syncAlbumPreferences } from './src/features/deck/albumCloudSyncRuntime';
 import { SCREEN_BG, resolveThemeColors } from './src/theme/colors';
 import { tUI } from './src/i18n/uiLanguage';
 import { setAppGroupActiveUserId } from './src/native/SharedDefaultsModule';
@@ -390,6 +391,7 @@ function triggerBackgroundAccountRefresh(
   userId: string,
   reason: 'startup' | 'auth'
 ): void {
+  void syncAlbumPreferences(userId);
   void SubscriptionService.syncEntitlements(userId)
     .catch((error) => {
       console.warn(`[Subscription] ${reason} background refresh failed:`, error);
@@ -1247,6 +1249,7 @@ export default function App() {
       if (nextAppState === 'active') {
         void checkForAppVersionUpdate({ delayMs: 500 });
         void inAppMessageService.checkForUnreadMessages();
+        if (activeUserIdRef.current) void syncAlbumPreferences(activeUserIdRef.current);
       }
     });
     return () => {
