@@ -3,6 +3,73 @@ import type { WhatsNewItem, WhatsNewRelease } from '../services/whatsNew/whatsNe
 export type { WhatsNewItem, WhatsNewRelease };
 
 export const WHATS_NEW_CONFIG: Record<string, WhatsNewRelease> = {
+  '1.4.0': {
+    version: '1.4.0',
+    title: 'What’s New',
+    items: [
+      { number: '1', title: 'Card photos load faster after app updates' },
+      { number: '2', title: 'Making several cards from one photo uses less data' },
+      { number: '3', title: 'Fixed an issue that could sign you out' },
+    ],
+    localized: {
+      'zh-TW': {
+        title: '更新功能',
+        items: [
+          { number: '1', title: 'App 更新後，卡片照片載入更快' },
+          { number: '2', title: '同一張照片做多張卡，上傳更省流量' },
+          { number: '3', title: '修正有時會被自動登出的問題' },
+        ],
+      },
+      'zh-CN': {
+        title: '更新功能',
+        items: [
+          { number: '1', title: 'App 更新后，卡片照片加载更快' },
+          { number: '2', title: '同一张照片做多张卡，上传更省流量' },
+          { number: '3', title: '修复有时会被自动登出的问题' },
+        ],
+      },
+      'en': {
+        title: 'What’s New',
+        items: [
+          { number: '1', title: 'Card photos load faster after app updates' },
+          { number: '2', title: 'Making several cards from one photo uses less data' },
+          { number: '3', title: 'Fixed an issue that could sign you out' },
+        ],
+      },
+      'ja': {
+        title: '新機能',
+        items: [
+          { number: '1', title: 'アプリ更新後のカード写真の読み込みが速くなりました' },
+          { number: '2', title: '1枚の写真から複数のカードを作るときの通信量を減らしました' },
+          { number: '3', title: '自動的にログアウトされることがある問題を修正しました' },
+        ],
+      },
+      'ko': {
+        title: '새로운 기능',
+        items: [
+          { number: '1', title: '앱 업데이트 후 카드 사진이 더 빨리 열려요' },
+          { number: '2', title: '사진 한 장으로 카드를 여러 장 만들 때 데이터를 덜 써요' },
+          { number: '3', title: '가끔 자동으로 로그아웃되던 문제를 고쳤어요' },
+        ],
+      },
+      'es': {
+        title: 'Novedades',
+        items: [
+          { number: '1', title: 'Las fotos de las tarjetas cargan más rápido tras actualizar la app' },
+          { number: '2', title: 'Crear varias tarjetas con una misma foto gasta menos datos' },
+          { number: '3', title: 'Corregimos un error que podía cerrar tu sesión' },
+        ],
+      },
+      'fr': {
+        title: 'Nouveautés',
+        items: [
+          { number: '1', title: 'Les photos des cartes se chargent plus vite après une mise à jour' },
+          { number: '2', title: 'Créer plusieurs cartes à partir d’une photo consomme moins de données' },
+          { number: '3', title: 'Correction d’un problème qui pouvait vous déconnecter' },
+        ],
+      },
+    },
+  },
   '1.3.12': {
     version: '1.3.12',
     title: 'What’s New',
