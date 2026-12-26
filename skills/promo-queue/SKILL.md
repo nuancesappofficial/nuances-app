@@ -46,6 +46,7 @@ description: Nuances 推廣貼文的排程、自動發文與成效追蹤。排�
 ## 控制台與收件匣
 - `serve` 在 Mac 上開網頁控制台（`scripts/control_server.py` + `assets/control.html`），讀寫的是雲端同一份 queue，跟 GitHub Actions 同步。
 - **「做好了、還沒排」（收件匣）不用另外放資料夾**：自動掃 `promo-vids/<分類>/<編號>-<topic>/`，有成品影片（`*-final.mp4`、`*_final*.mp4`、`final/*.mp4` 取最新）或 `slides/` 但還沒排進目前國家的就會出現；可以直接在網頁寫文案（存回 `caption-reel.txt` / `caption.txt`）、選 hook 句型，選哪天發（預設最近的空時段；也可以直接拖到日曆的空格），按「排進發文」= 跑 `add --at`。「不要了」會把資料夾記在 queue 的 `ignored`。
+- 「總覽 → 後台」（`scripts/backend.py`）：Supabase 服務狀態、檔案和資料庫用量（一律跟免費版上限比，70% 黃、90% 紅）、重複照片、24 小時內的錯誤；有警告時每個分頁上方都會出現。控制台沒開也會通知：Supabase pg_cron `backend-check` 每 10 分鐘在資料庫裡檢查，有問題用 ntfy 推到手機（`assets/backend_alerts.sql`，可重複執行；用到 Vault 的 `ntfy_topic`、`public_api_key`、`project_url`，換 topic 要用 `vault.update_secret` 一起改）。緊急的每天提醒一次，其他 3 天一次。改門檻要同時改 `backend.py` 和 SQL。測試：`python3 -m unittest discover -s skills/promo-queue/scripts -p 'test_*.py'`。
 - 使用者說「打開控制台」→ 用 run_in_terminal 跑 `python3 skills/promo-queue/scripts/postq.py serve`。使用者自己開：在 Finder 雙擊 `promo-vids/開啟控制台.command`（已經開著就直接打開那一頁）。
 - 測試模式（`POSTQ_DIR`）不讀任何帳號金鑰，按「立刻發」不會真的發出去。
 

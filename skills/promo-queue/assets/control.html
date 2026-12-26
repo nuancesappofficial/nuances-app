@@ -210,6 +210,13 @@ h2 .when{font-size:16px}h2 .count{font-size:14px}
 @media(max-width:700px){nav{margin-left:0;order:3;width:100%}.day{min-height:64px}.ev>span:not(.th){display:none}.legend,#mode{display:none}
   .slot{font-size:0;height:14px;padding:0}
   .next img{width:84px;height:105px}}
+/* 後台警告：每個分頁都看得到 */
+#balert{max-width:1280px;margin:0 auto}#balert:empty{display:none}
+.ba{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin:12px 16px 0;padding:10px 14px;border-radius:12px;background:rgba(255,179,64,.13);cursor:pointer}
+.ba.bad{background:rgba(255,107,97,.17)}.ba b{color:var(--warn)}.ba.bad b{color:var(--bad)}.ba span{color:var(--mute);font-size:13px}
+.meter{height:10px;background:rgba(255,255,255,.07);border-radius:5px;overflow:hidden;margin:10px 0 6px}.meter i{display:block;height:100%;background:var(--ok)}
+.meter.warn i{background:var(--warn)}.meter.bad i{background:var(--bad)}
+.badge.bad{background:var(--bad)}
 </style></head><body>
 <header>
   <div class="bar"><h1>Nuances 控制台</h1>
@@ -221,6 +228,7 @@ h2 .when{font-size:16px}h2 .count{font-size:14px}
       <button class="small" id="gear" onclick="go(tab==='settings'?'schedule':'settings')" title="帳號與設定">⚙ 設定</button></div>
   </div>
 </header>
+<div id="balert"></div>
 <main id="main"></main>
 <div id="tray"></div>
 <div id="modal" onclick="if(event.target===this)closeModal()"><div class="sheet" id="sheet"></div></div>
@@ -390,18 +398,22 @@ const doneList = () => S.items.filter(i => !['queued','partial'].includes(i.stat
 
 // 兩個大分頁：發文（排程、成效）跟總覽（數據、使用者、發布與公告）；各自記得上次停在哪個小分頁
 const GROUPS = {dist: {label: '發文', subs: [['schedule', '排程'], ['stats', '成效']]},
-  ov: {label: '總覽', subs: [['data', '數據'], ['users', '使用者'], ['release', '發布與公告']]}};
+  ov: {label: '總覽', subs: [['data', '數據'], ['users', '使用者'], ['release', '發布與公告'], ['backend', '後台']]}};
 const groupOf = t => GROUPS.dist.subs.some(s => s[0] === t) ? 'dist' : GROUPS.ov.subs.some(s => s[0] === t) ? 'ov' : null;
-const APP_TABS = ['users', 'data', 'release'];
+const APP_TABS = ['users', 'data', 'release', 'backend'];
+function drawTabs(){
+  const todo = S ? manualList().length + failedList().length : 0, g = groupOf(tab), al = backendAlerts();
+  $('#tabs').innerHTML = Object.entries(GROUPS).map(([k, G]) => { const n = k === 'dist' ? todo : al.length, c = k === 'ov' && al.some(a => a.level === 'bad') ? 'bad' : 'warn';
+    return `<a class="${k === g ? 'on' : ''}" onclick="go(localStorage.getItem('sub-${k}') || '${G.subs[0][0]}')">${G.label}${n ? `<span class="badge ${c}">${n}</span>` : ''}</a>`; }).join('');
+}
 function render(){
   if(!S && !APP_TABS.includes(tab)) return;   // 排程資料還沒讀到；總覽的分頁不用它
-  const todo = S ? manualList().length + failedList().length : 0, g = groupOf(tab);
-  $('#tabs').innerHTML = Object.entries(GROUPS).map(([k, G]) => { const n = k === 'dist' ? todo : 0;
-    return `<a class="${k === g ? 'on' : ''}" onclick="go(localStorage.getItem('sub-${k}') || '${G.subs[0][0]}')">${G.label}${n ? `<span class="badge warn">${n}</span>` : ''}</a>`; }).join('');
+  const g = groupOf(tab);
+  drawTabs();
   if(g) localStorage.setItem('sub-' + g, tab);
   $('#gear').classList.toggle('on', tab === 'settings');
   const sub = g ? `<div class="vhead subnav"><div class="seg">${GROUPS[g].subs.map(([k, l]) => `<a class="${k === tab ? 'on' : ''}" onclick="go('${k}')">${l}</a>`).join('')}</div></div>` : '';
-  $('#main').innerHTML = sub + ({schedule: scheduleView, stats: statsView, settings: settingsView, users: usersView, data: dataView, release: releaseView}[tab] || scheduleView)();
+  $('#main').innerHTML = sub + ({schedule: scheduleView, stats: statsView, settings: settingsView, users: usersView, data: dataView, release: releaseView, backend: backendView}[tab] || scheduleView)();
   if(tab === 'users') drawUsers();
   $('#main').classList.toggle('anim', tab !== shown); shown = tab;
 }
@@ -593,7 +605,7 @@ const NAME = {
   level: {beginner:'初級', intermediate:'中級', advanced:'高級'}, goal: {academic:'考試學術', slang:'道地口語', everyday:'日常'},
   source: {'Quick Add':'快速新增', manual:'手動', share_sheet:'iOS 分享', android_share_sheet:'Android 分享', clipboard:'剪貼簿', Nuances:'App 內'}};
 const nm = (g, k) => (NAME[g] || {})[k] || (k === '?' || k == null ? '未填' : k);
-const ENDPOINT = {users: 'users', data: 'analytics', release: 'release'};
+const ENDPOINT = {users: 'users', data: 'analytics', release: 'release', backend: 'backend'};
 function loadApp(key, fresh){
   if(APP.busy[key]) return;
   APP.busy[key] = true; APP.err[key] = '';
@@ -605,6 +617,7 @@ function loadApp(key, fresh){
 }
 // 新資料到了：使用者分頁只換表格（不打斷正在打字的搜尋框），數據分頁整頁重畫
 function appChanged(key){
+  if(key === 'backend') paintAlerts();
   if(key === 'users' && tab === 'users' && $('#ulist')){ drawUsers(); paintFresh(key); }
   else if(key === 'release' && tab === 'release' && $('#rel-live')){ paintRelease(); paintFresh(key); }
   if(key === 'release' && (APP.release?.jobs || []).some(j => j.status === 'running')) relPoll();
@@ -699,6 +712,32 @@ function dCost(a){
     <div class="kpi"><div class="k">每位活躍使用者</div><div class="v">NT$${k.mau ? (k.ai30 / k.mau).toFixed(1) : 0}</div><div class="s">${k.mau} 位活躍</div></div>
     <div class="kpi"><div class="k">每張卡片</div><div class="v">NT$${k.cards30 ? (k.ai30 / k.cards30).toFixed(2) : 0}</div><div class="s">${k.cards30} 張</div></div></div>
     <div class="card big"><h3>每天 AI 成本 <span class="dim">共 NT$${sum.toFixed(0)}</span></h3>${bars(d, 'ai', 'var(--warn)', v => 'NT$' + v, 'ai')}</div>`;
+}
+
+// ---------- 後台（Supabase 用量與服務狀態） ----------
+const backendAlerts = () => [...(APP.backend?.alerts || []), ...(APP.err.backend ? [{level: 'warn', title: '後台檢查失敗，現在不知道有沒有問題', todo: APP.err.backend}] : [])];
+function paintAlerts(){
+  $('#balert').innerHTML = backendAlerts().map(a => `<div class="ba ${a.level}" onclick="go('backend')"><b>⚠ ${esc(a.title)}</b><span>${esc(a.todo)}</span></div>`).join('');
+  drawTabs();
+}
+const mb = b => (b / 1e6).toLocaleString('en', {maximumFractionDigits: b < 1e7 ? 1 : 0}) + ' MB';
+const BNAME = {'cached-images': '使用者照片', 'promo-media': '推廣素材', audio_cache: '語音 MP3', 'promo-private': '排程設定'};
+function backendView(){
+  const b = APP.backend, head = `<div class="vhead"><b>Supabase 後台</b>${freshTag('backend')}</div>`;
+  if(!b) return head + appWait('backend');
+  const svc = `<div class="kpi" style="cursor:default"><div class="k">服務狀態</div><div class="v" style="font-size:20px">${(b.services || []).map(s => `<span style="color:var(--${s.ok ? 'ok' : 'bad'})">${s.ok ? '✓' : '✕'} ${esc(s.name)}</span>`).join('　') || '—'}</div><div class="s">被鎖住時這裡會變紅</div></div>`;
+  if(!b.usage) return head + `<div class="kpis">${svc}</div>`;
+  const meter = (name, u, extra) => { const p = u.used / u.limit, c = p >= .9 ? 'bad' : p >= .7 ? 'warn' : '';
+    return `<div class="kpi" style="cursor:default"><div class="k">${name}</div><div class="v">${Math.round(p * 100)}%</div><div class="meter ${c}"><i style="width:${Math.min(100, p * 100)}%"></i></div><div class="s">${mb(u.used)} / ${mb(u.limit)}</div><div class="s">${extra}</div></div>`; };
+  const left = b.days_left == null ? '最近沒有增加' : b.days_left > 730 ? '照目前速度還能用 2 年以上' : b.days_left > 60 ? `照目前速度約 ${Math.round(b.days_left / 30)} 個月後滿` : `照目前速度約 ${b.days_left} 天後滿`;
+  const row = (n, v, x) => `<tr><td>${esc(n)}</td><td class="n">${v}</td><td class="n dim">${x}</td></tr>`;
+  return head + `<div class="kpis">${svc}${meter('檔案空間', b.usage.storage, left)}${meter('資料庫', b.usage.db, '卡片文字、帳號、紀錄')}
+      <div class="kpi" style="cursor:default"><div class="k">24 小時內遇到錯誤</div><div class="v">${b.errors.users} 人</div><div class="s">共 ${b.errors.n} 次</div></div></div>
+    <div class="two" style="margin-top:10px"><div class="card"><h3>檔案空間被誰用掉</h3><table><tr><th>種類</th><th class="n">大小</th><th class="n">近 30 天新增</th></tr>
+        ${b.buckets.map(x => row(BNAME[x.b] || x.b, mb(x.bytes), '+' + mb(x.d30))).join('')}${row('其中重複的照片', mb(b.dup_bytes), '')}</table></div>
+      <div class="card"><h3>最大的資料表</h3><table>${b.tables.map(x => row(x.t.replace('public.', ''), mb(x.bytes), '')).join('')}</table>
+        <h3 style="margin-top:14px">24 小時內的錯誤</h3>${b.top_errors.length ? `<table>${b.top_errors.map(x => row(x.k, x.n + ' 次', x.users + ' 人')).join('')}</table>` : '<div class="dim">沒有</div>'}</div></div>
+    <div class="insight">百分比用免費版上限算（檔案 1 GB、資料庫 500 MB），70% 變黃、90% 變紅。流量和帳單週期的平均用量這裡看不到，要到 <a href="${b.url}" target="_blank" style="color:var(--blue)">Supabase 用量頁</a>。</div>`;
 }
 
 // 使用者：列表只留 4 欄，其他點進去看
@@ -1013,6 +1052,7 @@ function openModal(type, a, b, at){
 function closeModal(){ modalFor = null; STACK.length = 0; $('#modal').classList.remove('on'); }
 document.addEventListener('keydown', e => { if(e.key==='Escape') closeModal(); });
 
-renderTray(); load();
+renderTray(); load(); loadApp('backend');
+setInterval(() => loadApp('backend', true), 10 * 60000);   // 每 10 分鐘檢查一次後台，開著就會跳警告
 setInterval(() => { if(!modalFor && !pending().length && !document.querySelector('textarea:focus,input:focus')) load(true); }, 30000);
 </script></body></html>

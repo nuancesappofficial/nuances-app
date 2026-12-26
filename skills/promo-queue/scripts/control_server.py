@@ -12,6 +12,7 @@ import postq as Q
 import platforms as P
 import analytics as A
 import release as R
+import backend as B
 
 PAGE = pathlib.Path(__file__).resolve().parent.parent / "assets" / "control.html"
 LOCK = threading.Lock()
@@ -380,6 +381,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, A.cached("users", A.users, fresh=fresh))
             if u.path == "/api/analytics":
                 return self.send(200, A.cached("analytics", A.analytics, fresh=fresh))
+            if u.path == "/api/backend":
+                return self.send(200, A.cached("backend", lambda: B.state(Q.CLOUD), ttl=300, fresh=fresh))
             if u.path == "/api/release":
                 return self.send(200, R.state(fresh))
             if u.path == "/api/day":
