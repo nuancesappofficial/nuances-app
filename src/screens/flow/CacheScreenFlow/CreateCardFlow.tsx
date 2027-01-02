@@ -1249,13 +1249,11 @@ export default function CreateCardScreen({ navigation, route }: Props) {
   const scrollToSecondPageOnceRef = React.useRef<() => void>(() => {});
   // Web-LLM style follow: the screen follows the reveal until the user touches
   // it, then stays out of the way. It follows again when they scroll back to
-  // the latest content or tap the jump button.
+  // the latest content.
   const isFollowingRef = React.useRef(true);
-  const [showJumpToLatest, setShowJumpToLatest] = React.useState(false);
   const handleBackRevealStart = React.useCallback(() => {
     isBackRevealStartedRef.current = true;
     if (isLastTargetRef.current) setIsFinishSlotEarly(true);
-    requestAnimationFrame(() => refreshJumpPill());
     // If the slot is already laid out (e.g. the next card in a batch), its
     // layout callback will not fire again, so make the move from here.
     requestAnimationFrame(() => {
@@ -1295,9 +1293,10 @@ export default function CreateCardScreen({ navigation, route }: Props) {
   const isPreviewSceneActive =
     Boolean(activePreviewCard || partialGeneratedCard) || isGhostGenerating;
   const shouldHideSourcePanels = hasStarted || completedCards.length > 0;
-  // Nothing to skip until real text is being typed (not during the AI wait).
+  // Offered only once the whole card has arrived, so one tap always shows all of
+  // it. Any earlier and the tap would leave the user looking at empty sections.
   const isRevealTyping = isBufferedStreamPreview
-    ? isSequentialRevealActive && Boolean(partialGeneratedCard?.definition?.trim())
+    ? isSequentialRevealActive && isNetworkStreamFinished
     : Boolean(activePreviewCard) &&
       (previewPhase === 'frontReveal' || previewPhase === 'backReveal');
   const canSkipReveal =
@@ -1306,8 +1305,8 @@ export default function CreateCardScreen({ navigation, route }: Props) {
     if (isRevealSkippedRef.current) return;
     isRevealSkippedRef.current = true;
     void Haptics.selectionAsync();
-    // Someone who skips wants to read now: leave the screen where it is and let
-    // the jump button lead to Finish. The tutorial needs Finish in view.
+    // Someone who skips wants to read now: leave the screen where it is. The
+    // tutorial needs Finish in view.
     if (!isDefaultExperienceTutorial) isFollowingRef.current = false;
     setIsRevealSkipped(true);
     skipRevealResolverRef.current?.();
@@ -1375,7 +1374,12 @@ export default function CreateCardScreen({ navigation, route }: Props) {
     [activePreviewCard, albumTargetWord, completedCards]
   );
 
+  // True from the moment the move to the top of a new card is requested until it
+  // starts. Following the reveal must not cancel it: that left the card's top
+  // hidden under the header, at the spot where the user had tapped Generate.
+  const isCardTopScrollPendingRef = React.useRef(false);
   const cancelPendingPreviewScroll = React.useCallback(() => {
+    isCardTopScrollPendingRef.current = false;
     previewScrollRequestIdRef.current += 1;
     if (previewScrollTimeoutRef.current) {
       clearTimeout(previewScrollTimeoutRef.current);
@@ -1440,9 +1444,11 @@ export default function CreateCardScreen({ navigation, route }: Props) {
       if (previewScrollTimeoutRef.current) {
         clearTimeout(previewScrollTimeoutRef.current);
       }
+      isCardTopScrollPendingRef.current = true;
       previewScrollTimeoutRef.current = setTimeout(() => {
         requestAnimationFrame(() => {
           if (previewScrollRequestIdRef.current !== requestId) return;
+          isCardTopScrollPendingRef.current = false;
           const { y } = activePreviewLayoutRef.current;
           // Same eased slide (and speed) as the page 1 -> page 2 move.
           smoothScrollTo(
@@ -1500,31 +1506,12 @@ export default function CreateCardScreen({ navigation, route }: Props) {
     const { y, height } = activePreviewLayoutRef.current;
     return Math.max(0, y + height + FINISH_SLOT_BOTTOM_GAP - scrollViewportHeight);
   }, [scrollViewportHeight]);
-  const refreshJumpPillRef = React.useRef<() => void>(() => {});
   const resolveFollowTargetRef = React.useRef(resolveFollowTarget);
   resolveFollowTargetRef.current = resolveFollowTarget;
 
-  // Show the jump button only while the latest content is out of view and the
-  // user has taken over the scrolling.
-  const refreshJumpPill = React.useCallback(() => {
-    const gapToLatest = resolveFollowTargetRef.current() - currentScrollYRef.current;
-    const show = !isFollowingRef.current && gapToLatest > 120;
-    setShowJumpToLatest((prev) => (prev === show ? prev : show));
-  }, []);
-
-  refreshJumpPillRef.current = refreshJumpPill;
-
-  const handleJumpToLatest = React.useCallback(() => {
-    isFollowingRef.current = true;
-    isUserDraggingScrollRef.current = false;
-    setShowJumpToLatest(false);
-    didScrollToSecondPageRef.current = false;
-    scrollToSecondPageOnceRef.current();
-  }, []);
-
   const followActivePreviewStreamingBottom = React.useCallback(
     (delayMs = 40) => {
-      if (isUserDraggingScrollRef.current) return;
+      if (isUserDraggingScrollRef.current || isCardTopScrollPendingRef.current) return;
       if (scrollViewportHeight <= 0) return;
 
       const requestId = ++previewScrollRequestIdRef.current;
@@ -1595,7 +1582,6 @@ export default function CreateCardScreen({ navigation, route }: Props) {
         autoScrolledPreviewKeyRef.current = previewKey;
         isUserDraggingScrollRef.current = false;
         isFollowingRef.current = true;
-        setShowJumpToLatest(false);
         isBackRevealStartedRef.current = false;
         didScrollToSecondPageRef.current = false;
         scrollToActivePreviewCard(80);
@@ -1622,7 +1608,6 @@ export default function CreateCardScreen({ navigation, route }: Props) {
   React.useEffect(() => {
     if (isPreviewSceneActive) return;
     setActivePreviewHeight(0);
-    setShowJumpToLatest(false);
     autoScrolledPreviewKeyRef.current = null;
     isUserDraggingScrollRef.current = false;
     cancelPendingPreviewScroll();
@@ -1713,9 +1698,7 @@ export default function CreateCardScreen({ navigation, route }: Props) {
   React.useEffect(() => {
     if (!isFinishEnabled) return;
     handleCompletedActionsLayout();
-    // Done while the user is looking elsewhere: point them to the Finish button.
-    requestAnimationFrame(() => refreshJumpPill());
-  }, [handleCompletedActionsLayout, isFinishEnabled, refreshJumpPill]);
+  }, [handleCompletedActionsLayout, isFinishEnabled]);
 
   React.useEffect(() => {
     if (!hasStarted || !generatingCards.some((card) => !card.completed)) {
@@ -2289,9 +2272,7 @@ export default function CreateCardScreen({ navigation, route }: Props) {
             for (let i = 0; i < simulatedPayload.length; i += chunkSize) {
               const chunk = simulatedPayload.slice(i, i + chunkSize);
               handleStreamToken(chunk);
-              if (!isRevealSkippedRef.current) {
-                await new Promise((resolve) => setTimeout(resolve, 16));
-              }
+              await new Promise((resolve) => setTimeout(resolve, 16));
             }
           } else {
             generated = await generateContentForWordStream(
@@ -2745,7 +2726,6 @@ export default function CreateCardScreen({ navigation, route }: Props) {
       if (isPreviewSceneActive && (isBackRevealStartedRef.current || isFinishEnabled)) {
         const gapToLatest = resolveFollowTargetRef.current() - event.nativeEvent.contentOffset.y;
         if (gapToLatest < 60) isFollowingRef.current = true;
-        refreshJumpPillRef.current();
       }
       if (!shouldPromptTourSaveOnScrollRef.current) return;
       if (completedCards.length === 0) return;
@@ -4219,7 +4199,10 @@ export default function CreateCardScreen({ navigation, route }: Props) {
           <Reanimated.View
             entering={FadeIn.duration(180)}
             exiting={FadeOut.duration(120)}
-            style={styles.skipRevealWrap}
+            style={[
+              styles.skipRevealWrap,
+              isFinishSlotEarly ? styles.skipRevealAboveFinish : null,
+            ]}
           >
             <Pressable
               onPress={handleSkipReveal}
@@ -4227,30 +4210,15 @@ export default function CreateCardScreen({ navigation, route }: Props) {
               hitSlop={8}
               style={({ pressed }) => [
                 styles.skipReveal,
-                { backgroundColor: MODAL_CTA_COLOR, borderColor: MODAL_CTA_COLOR_BORDER },
+                { backgroundColor: palette.containerBg, borderColor: palette.borderSubtle },
                 pressed ? styles.pressablePrimaryPressed : null,
               ]}
             >
-              <Text style={styles.skipRevealText}>{tUI(uiLanguage, 'create.showNow')}</Text>
-              <Ionicons name="play-forward" size={15} color="#02213D" />
+              <Text style={[styles.skipRevealText, { color: palette.secondaryText }]}>
+                {tUI(uiLanguage, 'create.showNow')}
+              </Text>
             </Pressable>
           </Reanimated.View>
-        ) : null}
-
-        {!canSkipReveal && showJumpToLatest ? (
-          <Pressable
-            onPress={handleJumpToLatest}
-            accessibilityRole="button"
-            accessibilityLabel="Jump to latest"
-            hitSlop={12}
-            style={({ pressed }) => [
-              styles.jumpToLatest,
-              { backgroundColor: MODAL_CTA_COLOR, borderColor: MODAL_CTA_COLOR_BORDER },
-              pressed ? styles.pressablePrimaryPressed : null,
-            ]}
-          >
-            <Ionicons name="arrow-down" size={20} color={TEXT_ON_CTA} />
-          </Pressable>
         ) : null}
 
         <CardAlbumSheetModalUI
@@ -4311,48 +4279,27 @@ const styles = StyleSheet.create({
   scroll: {
     flex: 1,
   },
-  // In thumb reach, just above the card's own action row (practice, share...).
+  // Bottom centre, in thumb reach, and quiet: the card is what matters.
   skipRevealWrap: {
-    position: 'absolute',
-    bottom: 92,
-    right: 24,
-  },
-  skipReveal: {
-    height: 48,
-    borderRadius: 24,
-    borderWidth: 1,
-    paddingHorizontal: 20,
-    flexDirection: 'row',
-    gap: 7,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000000',
-    shadowOpacity: 0.18,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
-  },
-  skipRevealText: {
-    // Navy on brand blue: white is too faint at this size.
-    color: '#02213D',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  jumpToLatest: {
     position: 'absolute',
     bottom: 28,
     alignSelf: 'center',
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+  },
+  // Clears the Finish button, which is on screen from page 2 on.
+  skipRevealAboveFinish: {
+    bottom: 108,
+  },
+  skipReveal: {
+    height: 36,
+    borderRadius: 18,
     borderWidth: 1,
+    paddingHorizontal: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#000000',
-    shadowOpacity: 0.18,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
+  },
+  skipRevealText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   scrollContent: {
     paddingHorizontal: 14,
