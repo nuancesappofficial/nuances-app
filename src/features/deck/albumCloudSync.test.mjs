@@ -275,3 +275,81 @@ test('cloud data is cleaned before it reaches the phone', () => {
   assert.equal(data.customAlbums[0].coverImageUri, undefined);
   assert.equal(data.albumCoverOverrides.slang, 'https://example.com/a.jpg');
 });
+
+const LEGACY = 'file:///phone/Documents/album-covers/album-cover-1.jpg';
+/** Another phone already backed up; this one still has settings from before the backup. */
+async function phoneMeetingCloudRow(prepare) {
+  const server = createServer();
+  const other = createPhone(server, 'file:///other/Documents/');
+  await other.save({ ...withAlbums(album('cloud')), albumCoverOverrides: { favorites: other.addCover('b') } });
+  await other.sync();
+  const phone = createPhone(server);
+  phone.disk.set(LEGACY, 'c');
+  const prefs = withAlbums(album('mine', { coverImageUri: LEGACY }));
+  phone.saved.set(`${PREFS}user-a`, JSON.stringify(prefs));
+  prepare(phone, prefs);
+  return { server, phone, other };
+}
+const coverOf = (prefs, name) => prefs.customAlbums.find((a) => a.name === name).coverImageUri;
+
+test('a cover that cannot be uploaded stays on the phone and is sent later', async () => {
+  const { server, phone, other } = await phoneMeetingCloudRow((p) => p.unreadable.add(ref('c')));
+  await phone.sync();
+  assert.deepEqual(phone.names(), ['cloud', 'mine']);
+  assert.equal(coverOf(phone.local(), 'mine'), ref('c'));
+  assert.equal(coverOf(cloudOf(server), 'mine'), undefined);
+  // A newer save elsewhere must not take it away either.
+  await other.sync();
+  await other.save({ ...other.local(), albumNameOverrides: { slang: 'renamed' } });
+  await other.sync();
+  await phone.sync();
+  assert.equal(phone.local().albumNameOverrides.slang, 'renamed');
+  assert.equal(coverOf(phone.local(), 'mine'), ref('c'));
+  phone.unreadable.clear();
+  await phone.sync();
+  assert.equal(coverOf(cloudOf(server), 'mine'), ref('c'));
+  assert.ok(server.files.has(`user-a/${ref('c')}`));
+  await other.sync();
+  assert.equal(coverOf(other.local(), 'mine'), ref('c'));
+});
+
+test('a cover whose file cannot be found keeps its setting on the phone', async () => {
+  const { server, phone } = await phoneMeetingCloudRow((p) => p.disk.delete(LEGACY));
+  await phone.sync();
+  assert.equal(coverOf(phone.local(), 'mine'), LEGACY);
+  const { updatedAt } = server.rows.get('user-a');
+  await phone.sync();
+  assert.equal(server.rows.get('user-a').updatedAt, updatedAt);
+});
+
+test('a screen that saves old cover names during sync does not lose the cover', async () => {
+  const { server, phone } = await phoneMeetingCloudRow((p, prefs) => {
+    const set = p.saved.set.bind(p.saved);
+    let done = false;
+    p.saved.set = (key, value) => {
+      set(key, value);
+      if (!done && key.startsWith(PREFS) && value.includes(ref('c'))) {
+        done = true;
+        queueMicrotask(() => p.save(prefs));
+      }
+    };
+  });
+  await phone.sync();
+  assert.ok(coverOf(phone.local(), 'mine'));
+  await phone.sync();
+  assert.equal(coverOf(cloudOf(server), 'mine'), ref('c'));
+});
+
+test('a cover removed on another phone is still removed here', async () => {
+  const server = createServer();
+  const a = createPhone(server);
+  const b = createPhone(server, 'file:///other/Documents/');
+  await a.save(withAlbums(album('x', { coverImageUri: a.addCover('a') })));
+  await a.sync();
+  await b.sync();
+  await b.save(withAlbums(album('x')));
+  await b.sync();
+  await a.sync();
+  assert.equal(coverOf(a.local(), 'x'), undefined);
+  assert.equal(server.files.size, 0);
+});
