@@ -6,10 +6,12 @@ import {
 } from './optimisticCardSave.ts';
 
 const firstCard = {
+  word: 'nuance',
   displayWord: 'nuance',
   sourceSentence: 'That nuance changes the meaning.',
 };
 const secondCard = {
+  word: 'context',
   displayWord: 'context',
   sourceSentence: 'Context makes the nuance clear.',
 };

@@ -122,7 +122,15 @@ import {
 import { resolveGhostDisplayWord } from '../../../features/createCard/ghostSubject';
 import {
   claimUnsavedCards,
+  getOptimisticCardIdentity,
+  planSavedCardCorrections,
+  type SavedCardRecord,
 } from '../../../features/createCard/optimisticCardSave';
+import {
+  applyPendingTypoDecision,
+  buildTypoDecisionPatch,
+  type TypoDecisionPatch,
+} from '../../../features/createCard/typoDecision';
 import {
   resolveCardCroppedImage,
   resolveCardOriginalImage,
@@ -1163,6 +1171,11 @@ export default function CreateCardScreen({ navigation, route }: Props) {
   >(new Set());
   const [saving, setSaving] = React.useState(false);
   const optimisticSaveClaimsRef = React.useRef(new Set<string>());
+  const savedCardRecordsRef = React.useRef(new Map<string, SavedCardRecord>());
+  // "Did you mean" taps made on the ghost card, before the finished card exists.
+  const pendingTypoDecisionsRef = React.useRef(
+    new Map<string, TypoDecisionPatch>()
+  );
   const [allCards, setAllCards] = React.useState<Card[]>([]);
   const defaultExperienceTargetIndex = React.useMemo(
     () =>
@@ -2183,7 +2196,12 @@ export default function CreateCardScreen({ navigation, route }: Props) {
               setIsBufferedStreamPreview(true);
               setIsSequentialRevealActive(true);
               isSequentialRevealActiveRef.current = true;
-              setPartialGeneratedCard(partialCard);
+              setPartialGeneratedCard(
+                applyPendingTypoDecision(
+                  partialCard,
+                  pendingTypoDecisionsRef.current
+                )
+              );
             }
           };
 
@@ -2398,7 +2416,9 @@ export default function CreateCardScreen({ navigation, route }: Props) {
         );
         if (didShowStreamPreview) {
           setIsNetworkStreamFinished(true);
-          setPartialGeneratedCard(card);
+          setPartialGeneratedCard(
+            applyPendingTypoDecision(card, pendingTypoDecisionsRef.current)
+          );
           if (isSequentialRevealActiveRef.current) {
             await new Promise<void>((resolve) => {
               const timeoutId = setTimeout(() => {
@@ -2420,12 +2440,17 @@ export default function CreateCardScreen({ navigation, route }: Props) {
         } else {
           await runCardRevealSequence(card);
         }
+        const finalCard = applyPendingTypoDecision(
+          card,
+          pendingTypoDecisionsRef.current
+        );
+        pendingTypoDecisionsRef.current.delete(card.word);
         setPartialGeneratedCard(null);
-        setActivePreviewCard(card);
-        appendCompletedCard(card);
+        setActivePreviewCard(finalCard);
+        appendCompletedCard(finalCard);
         setActivePreviewCard((current) =>
-          current?.word === card.word &&
-          current?.sourceSentence === card.sourceSentence
+          current?.word === finalCard.word &&
+          current?.sourceSentence === finalCard.sourceSentence
             ? null
             : current
         );
@@ -2439,7 +2464,7 @@ export default function CreateCardScreen({ navigation, route }: Props) {
           current?.word === word ? null : current
         );
         setGeneratedTargetIds((prev) => new Set([...prev, target.id]));
-        return { status: 'success' as const, card };
+        return { status: 'success' as const, card: finalCard };
       } catch (error) {
         if (isPremiumFeatureError(error)) {
           if (SubscriptionService.isPremiumBypassEnabled()) {
@@ -2563,6 +2588,7 @@ export default function CreateCardScreen({ navigation, route }: Props) {
     setHasStarted(true);
     setActivePreviewCard(null);
     setPartialGeneratedCard(null);
+    pendingTypoDecisionsRef.current.clear();
     setIsBufferedStreamPreview(false);
     setPreviewPhase('frontThinking');
     setPreviewRevealState(EMPTY_PREVIEW_REVEAL);
@@ -2735,6 +2761,9 @@ export default function CreateCardScreen({ navigation, route }: Props) {
       setActivePreviewCard((prev) =>
         prev?.word === word ? { ...prev, ...patch } : prev
       );
+      setPartialGeneratedCard((prev) =>
+        prev?.word === word ? { ...prev, ...patch } : prev
+      );
     },
     []
   );
@@ -2746,11 +2775,11 @@ export default function CreateCardScreen({ navigation, route }: Props) {
       );
       if (!suggestion) return;
       void Haptics.selectionAsync();
-      updateCardField(card.word, {
-        displayWord: accepted ? suggestion : card.word,
-        targetPhrase: accepted ? undefined : card.targetPhrase,
-        typoDecision: accepted ? 'accepted' : 'rejected',
-      });
+      const patch = buildTypoDecisionPatch(card, accepted, suggestion);
+      // While the card is still a ghost the finished card is built later from
+      // the response, so the tap is kept here and applied to it then.
+      pendingTypoDecisionsRef.current.set(card.word, patch);
+      updateCardField(card.word, patch);
       setTypoOverrideInputs((prev) => {
         const next = { ...prev };
         delete next[card.word];
@@ -2962,6 +2991,11 @@ export default function CreateCardScreen({ navigation, route }: Props) {
             card.nextReviewAt = new Date();
           });
           createdCardIds.push(created.id);
+          savedCardRecordsRef.current.set(getOptimisticCardIdentity(cardDraft), {
+            cardId: created.id,
+            targetWord: cardDraft.displayWord,
+            targetPhrase: cardDraft.targetPhrase || undefined,
+          });
           if (cardDraft.note.trim()) {
             stickyDraftsToPersist.push({
               cardId: created.id,
@@ -3085,6 +3119,48 @@ export default function CreateCardScreen({ navigation, route }: Props) {
     if (cardsToPersist.length === 0) return;
     void persistCardDraftsOptimistically(cardsToPersist);
   }, [completedCards, saving]);
+
+  // A "did you mean" tap after the card was already saved corrects that card.
+  React.useEffect(() => {
+    if (saving) return;
+    const corrections = planSavedCardCorrections(
+      completedCards.filter((card) => card.addedToDeck),
+      savedCardRecordsRef.current
+    );
+    if (corrections.length === 0) return;
+    corrections.forEach(({ identity, ...record }) => {
+      savedCardRecordsRef.current.set(identity, record);
+    });
+    void (async () => {
+      try {
+        const activeUserId = await assertRecordOwnedByCurrentUser(
+          cachedItem.userId,
+          '這筆 Cache 資料'
+        );
+        const cardsCollection = database.get<Card>('cards');
+        await database.write(async () => {
+          for (const correction of corrections) {
+            const saved = await cardsCollection.find(correction.cardId);
+            await saved.update((card) => {
+              card.targetWord = correction.targetWord;
+              card.targetPhrase = correction.targetPhrase;
+            });
+          }
+        });
+        queueSavedCardsForCloudPersistence({
+          userId: activeUserId,
+          cardIds: corrections.map((correction) => correction.cardId),
+        });
+        corrections.forEach((correction) => {
+          void prefetchEnglishNaturally(
+            correction.targetPhrase || correction.targetWord
+          );
+        });
+      } catch (error) {
+        console.error('[CreateCard] typo correction save failed:', error);
+      }
+    })();
+  }, [cachedItem.userId, completedCards, saving]);
 
   const handleDone = React.useCallback(() => {
     cancelDefaultExperienceSaveArrowRef.current?.();
