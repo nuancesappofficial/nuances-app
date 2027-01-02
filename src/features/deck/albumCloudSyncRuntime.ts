@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import { getCurrentSessionUserId } from '@services/auth/userIdentity';
+import { logDiagnosticEvent } from '@services/logging/diagnosticsLog';
 import { supabase } from '@services/supabase/client';
 import { createAlbumCloudSync } from './albumCloudSync';
 import {
@@ -19,6 +20,8 @@ let notifyReplaced: (userId: string) => Promise<void> = async () => undefined;
 export function setAlbumPreferencesReplacedHandler(handler: typeof notifyReplaced): void {
   notifyReplaced = handler;
 }
+
+const reportedCoverSkips = new Set<string>();
 
 export const albumCloudSync = createAlbumCloudSync({
   storage: {
@@ -93,6 +96,21 @@ export const albumCloudSync = createAlbumCloudSync({
   activeUserId: getCurrentSessionUserId,
   now: () => Date.now(),
   onLocalReplaced: (userId) => notifyReplaced(userId),
+  onCoverSkipped: (userId, stage, error) => {
+    const message = error instanceof Error ? error.message : String(error);
+    // Retried on every foreground; one report per launch is enough.
+    const report = `${userId}:${stage}:${message}`;
+    if (reportedCoverSkips.has(report)) return;
+    reportedCoverSkips.add(report);
+    void logDiagnosticEvent({
+      severity: 'warn',
+      category: 'sync',
+      event: 'album_cover_backup_skipped',
+      message,
+      context: { stage },
+      userId,
+    });
+  },
 });
 
 /** Never rejects: a failed sync stays pending for the next save, launch or foreground. */

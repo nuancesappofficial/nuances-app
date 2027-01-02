@@ -155,6 +155,39 @@ export function unionAlbumData(
   });
 }
 
+/**
+ * `next` is about to replace the settings on this phone. An album left without
+ * a cover keeps the one it has here if the cloud never received it: its absence
+ * there means a failed backup, not a removal.
+ */
+export function keepUnsentCovers(
+  next: DeckAlbumPreferences,
+  local: DeckAlbumPreferences,
+  unsentRefs: string[]
+): DeckAlbumPreferences {
+  const { prefs } = foldCustomAlbumOverrides(local);
+  const unsent = (uri?: string) =>
+    uri && (needsCoverRef(uri) || unsentRefs.includes(portableCoverRef(uri) ?? ''))
+      ? uri
+      : undefined;
+  const customCovers = new Map(
+    prefs.customAlbums.map((album) => [album.id, unsent(album.coverImageUri)])
+  );
+  return {
+    ...next,
+    customAlbums: next.customAlbums.map((album) => {
+      const cover = album.coverImageUri ?? customCovers.get(album.id);
+      return cover ? { ...album, coverImageUri: cover } : album;
+    }),
+    albumCoverOverrides: {
+      ...Object.fromEntries(
+        Object.entries(prefs.albumCoverOverrides).filter(([, uri]) => unsent(uri))
+      ),
+      ...next.albumCoverOverrides,
+    },
+  };
+}
+
 export type AlbumCloudRow = { data: DeckAlbumPreferences; updatedAt: string };
 export type AlbumSyncMeta = {
   /** Cloud revision this phone last matched; null until the first sync. */
@@ -163,6 +196,8 @@ export type AlbumSyncMeta = {
   changedAt: string | null;
   /** Cloud covers to delete once nothing refers to them. */
   staleCovers: string[];
+  /** Covers used here whose upload failed; retried on every sync. */
+  unsentCovers: string[];
 };
 
 export type AlbumSyncPlan =
