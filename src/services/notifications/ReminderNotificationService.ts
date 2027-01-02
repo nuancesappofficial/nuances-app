@@ -10,6 +10,10 @@ import { cancelRetiredNotifications } from '../../features/notifications/retired
 import { getCurrentSessionUserId } from '../auth/userIdentity';
 import { loadUserSettings, saveUserSettings, type AIReplyLanguage } from '../settings/userSettings';
 import { buildCardQuizCopy, pickQuizCards } from '../../features/notifications/cardQuizNotification';
+import {
+  WIN_BACK_NOTIFICATION_IDS,
+  buildWinBackPlan,
+} from '../../features/notifications/winBackNotification';
 
 const REMINDER_MORNING_ID = 'nuances-reminder-morning';
 const REMINDER_EVENING_ID = 'nuances-reminder-evening';
@@ -159,10 +163,11 @@ async function getPendingCounts(): Promise<PendingReminderCounts> {
 }
 
 async function cancelReminderNotifications(): Promise<void> {
-  await Promise.all([
-    Notifications.cancelScheduledNotificationAsync(REMINDER_MORNING_ID).catch(() => undefined),
-    Notifications.cancelScheduledNotificationAsync(REMINDER_EVENING_ID).catch(() => undefined),
-  ]);
+  await Promise.all(
+    [REMINDER_MORNING_ID, REMINDER_EVENING_ID, ...WIN_BACK_NOTIFICATION_IDS].map((identifier) =>
+      Notifications.cancelScheduledNotificationAsync(identifier).catch(() => undefined)
+    )
+  );
 }
 
 async function ensurePermission(language: AIReplyLanguage, allowSoftPrompt: boolean): Promise<boolean> {
@@ -239,14 +244,53 @@ async function loadLastQuizCardIds(): Promise<Set<string>> {
   }
 }
 
+// Reaches users who stop opening the app. Rebuilt on every app open, so the
+// clock restarts and active users never get one.
+async function scheduleWinBackNotifications(
+  language: AIReplyLanguage,
+  cards: readonly Card[],
+  cacheCount: number,
+  lastActiveAt: number,
+  now: Date
+): Promise<void> {
+  const plan = buildWinBackPlan({
+    lastActiveAt,
+    now: now.getTime(),
+    language,
+    cards: pickQuizCards(cards, 2).map((card) => ({
+      id: card.id,
+      word: card.targetPhrase?.trim() || card.targetWord,
+    })),
+    cacheCount,
+  });
+  await Promise.all(
+    plan.map(({ id, date, title, body, target, cardId }) =>
+      Notifications.scheduleNotificationAsync({
+        identifier: id,
+        content: {
+          title,
+          body,
+          sound: true,
+          data: { kind: 'nuances-reminder', target, ...(cardId ? { cardId } : {}) },
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date,
+        },
+      })
+    )
+  );
+}
+
 // Each window quizzes the user on a random card of their own.
-async function scheduleReminderNotifications(language: AIReplyLanguage): Promise<void> {
+async function scheduleReminderNotifications(language: AIReplyLanguage, cacheCount: number): Promise<void> {
   await cancelReminderNotifications();
 
   const now = new Date();
   const lastActiveRaw = await AsyncStorage.getItem(LAST_ACTIVE_AT_KEY);
   const lastActiveAt = lastActiveRaw ? new Date(lastActiveRaw).getTime() : now.getTime();
   const [cards, lastQuizCardIds] = await Promise.all([loadQuizCards(), loadLastQuizCardIds()]);
+  await scheduleWinBackNotifications(language, cards, cacheCount, lastActiveAt, now);
   const windows = upcomingReminderWindows(now)
     .filter(({ date }) => date.getTime() - lastActiveAt >= TWO_HOURS_MS);
   const quizCards = pickQuizCards(cards, windows.length, Math.random, lastQuizCardIds);
@@ -327,7 +371,7 @@ const ReminderNotificationService = {
       return counts;
     }
 
-    await scheduleReminderNotifications(settings.aiReplyLanguage);
+    await scheduleReminderNotifications(settings.aiReplyLanguage, counts.cacheCount);
     return counts;
   },
 
