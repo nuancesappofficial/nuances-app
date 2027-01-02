@@ -419,8 +419,8 @@ export type UIStringKey =
   | 'auth.connecting'
   | 'auth.continueWithApple'
   | 'auth.continueWithGoogle'
-  | 'auth.cardPos'
-  | 'auth.cardDefinition'
+  | 'auth.toneNegative'
+  | 'auth.tonePositive'
   | 'auth.slogan'
   | 'onboarding.question.learningLanguages'
   | 'onboarding.question.captureHabit'
@@ -965,8 +965,8 @@ const STRINGS: Record<'en' | 'zh-TW' | 'zh-CN', Record<UIStringKey, string>> = {
     'auth.connecting': 'Connecting...',
     'auth.continueWithApple': 'Continue with Apple',
     'auth.continueWithGoogle': 'Continue with Google',
-    'auth.cardPos': 'noun',
-    'auth.cardDefinition': 'the subtle shade of meaning a dictionary leaves out',
+    'auth.toneNegative': 'Negative',
+    'auth.tonePositive': 'Positive',
     'auth.slogan': 'Say [bye bye] to|“I’ll look it up later.”',
     'onboarding.question.learningLanguages':
       'Which language should Nuances use for explanations?',
@@ -1499,8 +1499,8 @@ const STRINGS: Record<'en' | 'zh-TW' | 'zh-CN', Record<UIStringKey, string>> = {
     'auth.connecting': '連線中...',
     'auth.continueWithApple': '使用 Apple 繼續',
     'auth.continueWithGoogle': '使用 Google 繼續',
-    'auth.cardPos': '名詞',
-    'auth.cardDefinition': '細微的差別；字典查不到的那一層意思',
+    'auth.toneNegative': '負面',
+    'auth.tonePositive': '正面',
     'auth.slogan': '跟「懶得查」|說 [bye bye！]',
     'onboarding.question.learningLanguages':
       '你希望 Nuances 用什麼語言解釋英文？',
@@ -2020,8 +2020,8 @@ const STRINGS: Record<'en' | 'zh-TW' | 'zh-CN', Record<UIStringKey, string>> = {
     'auth.connecting': '连接中...',
     'auth.continueWithApple': '使用 Apple 继续',
     'auth.continueWithGoogle': '使用 Google 继续',
-    'auth.cardPos': '名词',
-    'auth.cardDefinition': '细微的差别；词典查不到的那一层意思',
+    'auth.toneNegative': '负面',
+    'auth.tonePositive': '正面',
     'auth.slogan': '跟「懒得查」|说 [bye bye！]',
     'onboarding.question.learningLanguages':
       '你希望 Nuances 用什么语言解释英文？',

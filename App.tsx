@@ -2,46 +2,31 @@
 // This version works in Expo Go by using mock data instead of WatermelonDB
 
 import { StatusBar } from 'expo-status-bar';
-import * as Haptics from 'expo-haptics';
 import {
   Animated,
   Easing,
   StyleSheet,
   View,
-  Text,
   Alert,
   Linking,
   AppState,
   Modal,
-  Image,
   useColorScheme,
-  useWindowDimensions,
   Platform,
-  type LayoutChangeEvent,
 } from 'react-native';
 import React, { useCallback, useEffect, useReducer, useState } from 'react';
-import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from 'expo-font';
 import { STICKER_FONT_ASSETS } from './src/theme/stickerFonts';
 import { AUTH_FONT_ASSETS } from './src/theme/authFonts';
-import Reanimated, {
-  runOnJS,
-  SensorType,
-  useAnimatedSensor,
-  useAnimatedStyle,
-  useFrameCallback,
-  useSharedValue,
-} from 'react-native-reanimated';
 import RootNavigator from './src/navigation/RootNavigator';
 import { fetchUserHasCacheItems } from './src/navigation/navigationStartTab';
 import OnboardingFlow from './src/screens/flow/OnboardingFlow';
 import VideoTourFlow from './src/screens/flow/VideoTourFlow';
 import { type VideoPlayer } from 'expo-video';
 import { FirstTourVideoPreloader } from './src/components/UI/shared/FirstTourVideoPreloader';
-import LightPressable from './src/components/UI/shared/LightPressable';
+import AuthGateUI from './src/components/UI/AuthScreenUI/AuthGateUI';
 import AnimatedSplashV2 from './src/components/UI/shared/AnimatedSplashV2';
 import { isAuthEventForCurrentUser } from './src/services/auth/authEventGate';
 import { useShareExtension } from './src/hooks/useShareExtension';
@@ -82,7 +67,6 @@ import {
   clearUserSettings,
   hasStoredUserSettings,
   getAIReplyLanguageForUILanguage,
-  getNativeUILanguageFromDevice,
   normalizeAIBreakdownMode,
   normalizeLearningLanguages,
   normalizeNativeUILanguage,
@@ -114,7 +98,6 @@ import {
   clearLocalAccountCaches,
 } from './src/services/account/AccountDeletionService';
 import { setActiveDevFreshUserId } from './src/features/auth/devFreshUserSimulatorCore';
-import { isDevTestAccountEntryEnabled } from './src/features/auth/devEntryPolicy';
 import { VIDEO_TOUR_ENABLED } from './src/features/tour/tourMode';
 import {
   advanceFirstRunJourney,
@@ -134,7 +117,6 @@ installUserMistakeAlertLogger();
 void ReminderNotificationService.configure().catch((err) => {
   console.warn('[App] Reminder notification configuration failed gracefully:', err);
 });
-const APP_CUTOUT_ICON = require('./assets/app/app_icons/icon_cutout2.png');
 const AUTH_REDIRECT_SCHEME = process.env.EXPO_PUBLIC_AUTH_REDIRECT_SCHEME || 'nuances';
 const INTERNAL_TESTER_TOOLS_ENABLED =
   process.env.EXPO_PUBLIC_INTERNAL_TESTER_TOOLS === 'true';
@@ -408,316 +390,6 @@ function triggerBackgroundAccountRefresh(
   void TipNotificationService.reconcile().catch((error) => {
     console.warn(`[Tips] ${reason} schedule failed:`, error);
   });
-}
-
-const AUTH_INK = '#0B0B0C';
-const AUTH_PAPER = '#F3EFE7';
-const AUTH_BLUE = '#4EAFF4';
-const AUTH_NAVY = '#02213D';
-
-// "跟「懶得查」|說 [bye bye！]" → lines split on |, [ ] marks the blue accent.
-function AuthSlogan({ text }: { text: string }) {
-  return (
-    <Text style={styles.authSlogan}>
-      {text.split('|').map((line, lineIndex) => (
-        <Text key={lineIndex}>
-          {lineIndex > 0 ? '\n' : ''}
-          {line.split(/\[(.+?)\]/).map((part, partIndex) =>
-            partIndex % 2 === 1 ? (
-              <Text key={partIndex} style={{ color: AUTH_BLUE }}>
-                {part}
-              </Text>
-            ) : (
-              part
-            )
-          )}
-        </Text>
-      ))}
-    </Text>
-  );
-}
-
-function AuthGate({
-  onPressGoogle,
-  onPressApple,
-  onPressTestAccount,
-  loading,
-}: {
-  onPressGoogle: () => void;
-  onPressApple: () => void;
-  onPressTestAccount?: () => void;
-  loading: boolean;
-}) {
-  const colorScheme = useColorScheme();
-  const isLight = colorScheme === 'light';
-  const uiLanguage = getNativeUILanguageFromDevice();
-  const insets = useSafeAreaInsets();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const [heroHeight, setHeroHeight] = React.useState<number>(windowHeight);
-  const [actionTopY, setActionTopY] = React.useState<number | null>(null);
-  const authIntroAnim = React.useRef(new Animated.Value(0)).current;
-  const sensor = useAnimatedSensor(SensorType.GRAVITY, {
-    interval: 16,
-  });
-  const stickerTiltDeg = ((0 % 5) - 2) * 1.2;
-  const posX = useSharedValue(-2);
-  const posY = useSharedValue(1);
-  const velX = useSharedValue(0);
-  const velY = useSharedValue(0);
-  const lastEdgeMask = useSharedValue(0);
-  const stageWidth = Math.max(220, windowWidth);
-  const stickerBoxSize = 172;
-  const EDGE_INSET_X = 4;
-  const BOUNCE = 0.55;
-  const FRICTION = 0.93;
-  const GRAVITY_MULTIPLIER = 400;
-  const effectiveHeroHeight = Math.max(320, heroHeight || windowHeight);
-  const centerYOffset = effectiveHeroHeight / 2;
-  const upperBound = -centerYOffset + stickerBoxSize / 2 + EDGE_INSET_X;
-  const lowerBound =
-    actionTopY == null
-      ? centerYOffset - stickerBoxSize / 2 - EDGE_INSET_X
-      : actionTopY - centerYOffset - stickerBoxSize / 2 - EDGE_INSET_X;
-  const triggerBorderHaptic = React.useCallback(() => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-  }, []);
-  const handleHeroLayout = React.useCallback((event: LayoutChangeEvent) => {
-    setHeroHeight(event.nativeEvent.layout.height);
-  }, []);
-  const handleActionStackLayout = React.useCallback((event: LayoutChangeEvent) => {
-    setActionTopY(event.nativeEvent.layout.y);
-  }, []);
-
-  React.useEffect(() => {
-    authIntroAnim.setValue(0);
-    Animated.timing(authIntroAnim, {
-      toValue: 1,
-      duration: 760,
-      delay: 420,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  }, [authIntroAnim]);
-
-  useFrameCallback((frameInfo) => {
-    'worklet';
-    if (loading) {
-      velX.value = 0;
-      velY.value = 0;
-      lastEdgeMask.value = 0;
-      return;
-    }
-    if (frameInfo.timeSincePreviousFrame == null) return;
-    const dt = frameInfo.timeSincePreviousFrame / 1000;
-
-    const gx = sensor.sensor.value?.x ?? 0;
-    const gy = sensor.sensor.value?.y ?? 0;
-    const ax = gx * GRAVITY_MULTIPLIER;
-    const ay = -gy * GRAVITY_MULTIPLIER;
-
-    const limitLeft = -stageWidth / 2 + stickerBoxSize / 2 + EDGE_INSET_X;
-    const limitRight = stageWidth / 2 - stickerBoxSize / 2 - EDGE_INSET_X;
-    const limitUp = upperBound;
-    const limitDown = Math.max(limitUp, lowerBound);
-
-    velX.value += ax * dt;
-    velY.value += ay * dt;
-    velX.value *= Math.pow(FRICTION, dt * 60);
-    velY.value *= Math.pow(FRICTION, dt * 60);
-
-    let nextX = posX.value + velX.value * dt;
-    let nextY = posY.value + velY.value * dt;
-    let edgeMask = 0;
-
-    if (nextX <= limitLeft) {
-      nextX = limitLeft;
-      velX.value = Math.abs(velX.value) * BOUNCE;
-      edgeMask |= 1;
-    } else if (nextX >= limitRight) {
-      nextX = limitRight;
-      velX.value = -Math.abs(velX.value) * BOUNCE;
-      edgeMask |= 2;
-    }
-    if (nextY <= limitUp) {
-      nextY = limitUp;
-      velY.value = Math.abs(velY.value) * BOUNCE;
-      edgeMask |= 4;
-    } else if (nextY >= limitDown) {
-      nextY = limitDown;
-      velY.value = -Math.abs(velY.value) * BOUNCE;
-      edgeMask |= 8;
-    }
-
-    if (edgeMask !== 0 && edgeMask !== lastEdgeMask.value) {
-      lastEdgeMask.value = edgeMask;
-      runOnJS(triggerBorderHaptic)();
-    } else if (edgeMask === 0) {
-      lastEdgeMask.value = 0;
-    }
-
-    posX.value = nextX;
-    posY.value = nextY;
-  }, true);
-
-  const stickerAnimatedStyle = useAnimatedStyle(() => {
-    return {
-      transform: [
-        { translateX: posX.value },
-        { translateY: posY.value },
-        { rotateZ: `${stickerTiltDeg}deg` },
-      ],
-    };
-  });
-  const authTitleAnimatedStyle = {
-    opacity: authIntroAnim,
-    transform: [
-      {
-        translateY: authIntroAnim.interpolate({
-          inputRange: [0, 1],
-          outputRange: [-8, 0],
-        }),
-      },
-    ],
-  };
-  const authActionsAnimatedStyle = {
-    opacity: authIntroAnim,
-    transform: [
-      {
-        translateY: authIntroAnim.interpolate({
-          inputRange: [0, 1],
-          outputRange: [18, 0],
-        }),
-      },
-    ],
-  };
-
-  return (
-    <View style={[styles.authContainer, { backgroundColor: AUTH_NAVY }]}>
-      <LinearGradient
-        pointerEvents="none"
-        colors={['rgba(78,175,244,0.26)', 'rgba(78,175,244,0.07)', 'transparent']}
-        style={styles.authBackdropGlow}
-      />
-      <LinearGradient
-        pointerEvents="none"
-        colors={['transparent', 'rgba(11,11,12,0.55)']}
-        style={styles.authBackdropShade}
-      />
-      <View
-        style={[
-          styles.authHeroStack,
-          // Edge-to-edge Android draws under the system nav bar; keep the sign-in
-          // buttons above it. iOS already clears the home indicator with the base padding.
-          Platform.OS === 'android' ? { paddingBottom: 30 + insets.bottom } : null,
-        ]}
-        onLayout={handleHeroLayout}
-      >
-        <View style={styles.authStickerStage} pointerEvents="none">
-          <Reanimated.View
-            style={[
-              styles.authStickerWrap,
-              stickerAnimatedStyle,
-              {
-                shadowColor: isLight ? '#0F172A' : '#020617',
-              },
-            ]}
-          >
-            <Image source={APP_CUTOUT_ICON} style={styles.authStickerIcon} resizeMode="contain" />
-          </Reanimated.View>
-        </View>
-
-        <Animated.View style={[styles.authTitleStage, { paddingTop: Math.max(insets.top + 18, 40) }, authTitleAnimatedStyle]}>
-          <Text style={styles.authCardWord} numberOfLines={1}>
-            NUANCE
-          </Text>
-          <View style={styles.authCardMetaRow}>
-            <Text style={styles.authCardNumber}>NO.01</Text>
-            <View style={styles.authCardPosPill}>
-              <Text style={styles.authCardPosText}>{tUI(uiLanguage, 'auth.cardPos')}</Text>
-            </View>
-          </View>
-          <Text style={styles.authCardIpa}>/ˈnuː.ɑːns/</Text>
-          <View style={styles.authCardRule} />
-          <Text style={styles.authCardDefinition}>{tUI(uiLanguage, 'auth.cardDefinition')}</Text>
-          <AuthSlogan text={tUI(uiLanguage, 'auth.slogan')} />
-          {isDevTestAccountEntryEnabled() && onPressTestAccount ? (
-            <LightPressable
-              style={[styles.devTestAccountButton, loading && styles.googleButtonDisabled]}
-              onPress={onPressTestAccount}
-              disabled={loading}
-              pressedScale={0.98}
-              pressedOpacity={0.9}
-            >
-              <Ionicons name="flask-outline" size={15} color="#D9F1FF" />
-              <Text style={styles.devTestAccountButtonText}>
-                {loading ? 'Connecting…' : 'Fresh Test Account (Dev)'}
-              </Text>
-            </LightPressable>
-          ) : null}
-        </Animated.View>
-
-        <Animated.View style={[styles.authActionStack, authActionsAnimatedStyle]} onLayout={handleActionStackLayout}>
-          {Platform.OS === 'ios' ? (
-            <LightPressable
-              style={[styles.googleButton, loading && styles.googleButtonDisabled]}
-              onPress={onPressApple}
-              disabled={loading}
-              pressedScale={0.985}
-              pressedOpacity={0.96}
-            >
-              <View
-                style={[
-                  styles.appleButtonSurface,
-                ]}
-              >
-                <View style={styles.authButtonContent}>
-                  <Ionicons name="logo-apple" size={20} color={AUTH_INK} />
-                  <Text
-                    style={styles.appleButtonText}
-                  >
-                    {loading ? tUI(uiLanguage, 'auth.connecting') : tUI(uiLanguage, 'auth.continueWithApple')}
-                  </Text>
-                </View>
-              </View>
-            </LightPressable>
-          ) : null}
-
-          <LightPressable
-            style={[styles.googleButton, loading && styles.googleButtonDisabled]}
-            onPress={onPressGoogle}
-            disabled={loading}
-            pressedScale={0.985}
-            pressedOpacity={0.96}
-          >
-            {/* Apple leads on iOS, so Google steps back to an outline; on Android it is the only option. */}
-            <View
-              style={[
-                styles.googleButtonSurface,
-                Platform.OS === 'ios' ? styles.googleButtonSurfaceOutline : styles.googleButtonSurfaceSolid,
-              ]}
-            >
-              <View style={styles.authButtonContent}>
-                <Ionicons
-                  name="logo-google"
-                  size={18}
-                  color={Platform.OS === 'ios' ? AUTH_PAPER : AUTH_INK}
-                />
-                <Text
-                  style={[
-                    styles.googleButtonText,
-                    { color: Platform.OS === 'ios' ? AUTH_PAPER : AUTH_INK },
-                  ]}
-                >
-                  {loading ? tUI(uiLanguage, 'auth.connecting') : tUI(uiLanguage, 'auth.continueWithGoogle')}
-                </Text>
-              </View>
-            </View>
-          </LightPressable>
-
-        </Animated.View>
-      </View>
-    </View>
-  );
 }
 
 function GlobalThemeCrossFadeOverlay() {
@@ -1983,7 +1655,7 @@ export default function App() {
                     }}
                   />
                 ) : (
-                  <AuthGate
+                  <AuthGateUI
                     onPressGoogle={handleGoogleSignIn}
                     onPressApple={handleAppleSignIn}
                     onPressTestAccount={handleTestAccountSignIn}
@@ -1991,7 +1663,8 @@ export default function App() {
                   />
                 )}
               </ShareExtensionSync>
-              <StatusBar style={colorScheme === 'light' ? 'dark' : 'light'} />
+              {/* The sign-in page is always navy, whatever the system theme. */}
+              <StatusBar style={userId && colorScheme === 'light' ? 'dark' : 'light'} />
             </AppTourProvider>
           </ShareExtensionProvider>
         ) : (
@@ -2028,186 +1701,8 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: SCREEN_BG,
   },
-  authContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  authBackdropGlow: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: '62%',
-  },
-  authBackdropShade: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: '45%',
-  },
-  authHeroStack: {
-    flex: 1,
-    alignItems: 'center',
-    width: '100%',
-    paddingTop: 12,
-    paddingBottom: 30,
-    zIndex: 1,
-  },
-  authTitleStage: {
-    width: '100%',
-    alignItems: 'flex-start',
-    justifyContent: 'flex-start',
-    paddingHorizontal: 28,
-    zIndex: 2,
-  },
-  authCardMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 8,
-  },
-  authCardNumber: {
-    color: AUTH_BLUE,
-    fontFamily: 'JetBrainsMono-Medium',
-    fontSize: 12,
-    letterSpacing: 1.7,
-  },
-  authCardPosPill: {
-    backgroundColor: 'rgba(243,239,231,0.12)',
-    borderRadius: 999,
-    paddingHorizontal: 9,
-    paddingVertical: 2,
-  },
-  authCardPosText: {
-    color: AUTH_PAPER,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  authCardWord: {
-    alignSelf: 'stretch',
-    color: AUTH_PAPER,
-    fontFamily: 'Anton-Regular',
-    fontSize: 96,
-    lineHeight: 112,
-  },
-  authCardIpa: {
-    color: 'rgba(243,239,231,0.55)',
-    fontFamily: 'NotoSerif-Italic',
-    fontSize: 22,
-  },
-  authCardRule: {
-    alignSelf: 'stretch',
-    borderTopColor: 'rgba(243,239,231,0.22)',
-    borderTopWidth: StyleSheet.hairlineWidth * 2,
-    marginBottom: 14,
-    marginTop: 18,
-  },
-  authCardDefinition: {
-    color: AUTH_PAPER,
-    fontSize: 21,
-    fontWeight: '700',
-    lineHeight: 30,
-  },
-  authSlogan: {
-    color: AUTH_PAPER,
-    fontSize: 27,
-    fontWeight: '900',
-    lineHeight: 36,
-    marginTop: 30,
-  },
-  devTestAccountButton: {
-    alignItems: 'center',
-    backgroundColor: 'rgba(78,175,244,0.18)',
-    borderColor: 'rgba(217,241,255,0.45)',
-    borderRadius: 999,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 6,
-    marginTop: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-  },
-  devTestAccountButtonText: {
-    color: '#D9F1FF',
-    fontSize: 13,
-    fontWeight: '700',
-  },
   themeFadeOverlay: {
     ...StyleSheet.absoluteFillObject,
     flex: 1,
-  },
-  authActionStack: {
-    width: '100%',
-    marginTop: 'auto',
-    gap: 12,
-    paddingHorizontal: 20,
-    paddingBottom: 8,
-    zIndex: 2,
-  },
-  authStickerStage: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 0,
-  },
-  authStickerWrap: {
-    width: 172,
-    height: 172,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowOpacity: 0.22,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 14 },
-    elevation: 8,
-  },
-  authStickerIcon: {
-    width: '100%',
-    height: '100%',
-  },
-  googleButton: {
-    borderRadius: 18,
-    overflow: 'hidden',
-  },
-  appleButtonSurface: {
-    minHeight: 58,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-    backgroundColor: AUTH_PAPER,
-  },
-  appleButtonText: {
-    color: AUTH_INK,
-    fontSize: 17,
-    fontWeight: '700',
-  },
-  googleButtonSurface: {
-    minHeight: 58,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-  },
-  googleButtonSurfaceOutline: {
-    borderColor: 'rgba(243,239,231,0.30)',
-    borderWidth: 1.5,
-  },
-  googleButtonSurfaceSolid: {
-    backgroundColor: AUTH_BLUE,
-  },
-  googleButtonDisabled: {
-    opacity: 0.6,
-  },
-  googleButtonText: {
-    fontSize: 17,
-    fontWeight: '700',
-  },
-  authButtonContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
   },
 });
