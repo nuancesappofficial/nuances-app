@@ -6,6 +6,7 @@ import { database } from '@database/index';
 import type CachedItem from '@database/models/CachedItem';
 import type Card from '@database/models/Card';
 import { loadQuizReviewedCardIds } from '../../features/deck/cardDetailSeen';
+import { isNotificationRefusalFinal } from '../../features/notifications/reminderPermission';
 import { cancelRetiredNotifications } from '../../features/notifications/retiredNotifications';
 import { getCurrentSessionUserId } from '../auth/userIdentity';
 import { loadUserSettings, saveUserSettings, type AIReplyLanguage } from '../settings/userSettings';
@@ -170,10 +171,17 @@ async function cancelReminderNotifications(): Promise<void> {
   );
 }
 
+// Reminders can only be turned down in the in-app prompt. If it was never shown,
+// an "off" setting is not the user's choice: older Android versions of the app
+// saved it before anyone had been asked.
+async function wasReminderPromptShown(): Promise<boolean> {
+  return Boolean(await AsyncStorage.getItem(SOFT_PROMPTED_AT_KEY));
+}
+
 async function ensurePermission(language: AIReplyLanguage, allowSoftPrompt: boolean): Promise<boolean> {
   const current = await Notifications.getPermissionsAsync();
   if (current.granted) return true;
-  if (current.status === 'denied') {
+  if (isNotificationRefusalFinal(current)) {
     await updateReminderPreference(false);
     return false;
   }
@@ -360,7 +368,7 @@ const ReminderNotificationService = {
 
     const settings = await loadUserSettings();
     const counts = await getPendingCounts();
-    if (!settings.reminderNotificationsEnabled) {
+    if (!settings.reminderNotificationsEnabled && (await wasReminderPromptShown())) {
       await cancelReminderNotifications();
       return counts;
     }
@@ -371,6 +379,7 @@ const ReminderNotificationService = {
       return counts;
     }
 
+    await updateReminderPreference(true);
     await scheduleReminderNotifications(settings.aiReplyLanguage, counts.cacheCount);
     return counts;
   },

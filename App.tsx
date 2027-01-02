@@ -940,6 +940,15 @@ export default function App() {
         void checkForAppVersionUpdate({ delayMs: 500 });
         void inAppMessageService.checkForUnreadMessages();
         if (activeUserIdRef.current) void syncAlbumPreferences(activeUserIdRef.current);
+        if (activeUserIdRef.current) {
+          // Coming back counts as using the app: restart the win-back clock.
+          void ReminderNotificationService.evaluateAndSchedule({
+            allowSoftPrompt: false,
+            markAppActive: true,
+          }).catch((error) => {
+            console.warn('[Reminders] foreground schedule failed:', error);
+          });
+        }
       }
     });
     return () => {
