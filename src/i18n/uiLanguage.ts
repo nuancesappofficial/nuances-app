@@ -170,6 +170,7 @@ export type UIStringKey =
   | 'create.ghostStatusAnalyzing'
   | 'create.ghostStatusStructuring'
   | 'create.ghostStatusFinalizing'
+  | 'create.showNow'
   | 'profile.membership'
   | 'profile.defaultTitle'
   | 'profile.settingsTitle'
@@ -689,6 +690,7 @@ const STRINGS: Record<'en' | 'zh-TW' | 'zh-CN', Record<UIStringKey, string>> = {
     'create.ghostStatusAnalyzing': 'Analyzing linguistic context...',
     'create.ghostStatusStructuring': 'Structuring flashcard...',
     'create.ghostStatusFinalizing': 'Finalizing translations...',
+    'create.showNow': 'Show now',
     'profile.membership': 'Membership',
     'profile.defaultTitle': 'Profile',
     'profile.settingsTitle': 'Settings',
@@ -1236,6 +1238,7 @@ const STRINGS: Record<'en' | 'zh-TW' | 'zh-CN', Record<UIStringKey, string>> = {
     'create.ghostStatusAnalyzing': '分析語境中...',
     'create.ghostStatusStructuring': '整理卡片中...',
     'create.ghostStatusFinalizing': '完成翻譯中...',
+    'create.showNow': '立即顯示',
     'profile.membership': '會員',
     'profile.defaultTitle': '個人資料',
     'profile.settingsTitle': '設定',
@@ -1757,6 +1760,7 @@ const STRINGS: Record<'en' | 'zh-TW' | 'zh-CN', Record<UIStringKey, string>> = {
     'create.ghostStatusAnalyzing': '分析语境中...',
     'create.ghostStatusStructuring': '整理卡片中...',
     'create.ghostStatusFinalizing': '完成翻译中...',
+    'create.showNow': '立即显示',
     'profile.membership': '会员',
     'profile.defaultTitle': '个人资料',
     'profile.settingsTitle': '设置',

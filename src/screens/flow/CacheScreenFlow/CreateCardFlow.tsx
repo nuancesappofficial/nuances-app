@@ -1267,6 +1267,15 @@ export default function CreateCardScreen({ navigation, route }: Props) {
   const isSequentialRevealActiveRef = React.useRef(false);
   isSequentialRevealActiveRef.current = isSequentialRevealActive;
   const sequentialRevealResolverRef = React.useRef<(() => void) | null>(null);
+  // The user asked to see the current card at once instead of watching it type.
+  const [isRevealSkipped, setIsRevealSkipped] = React.useState(false);
+  const isRevealSkippedRef = React.useRef(false);
+  const skipRevealResolverRef = React.useRef<(() => void) | null>(null);
+  const resetRevealSkip = React.useCallback(() => {
+    isRevealSkippedRef.current = false;
+    skipRevealResolverRef.current = null;
+    setIsRevealSkipped(false);
+  }, []);
   const handleSequentialRevealComplete = React.useCallback(() => {
     setIsSequentialRevealActive(false);
     isSequentialRevealActiveRef.current = false;
@@ -1286,6 +1295,24 @@ export default function CreateCardScreen({ navigation, route }: Props) {
   const isPreviewSceneActive =
     Boolean(activePreviewCard || partialGeneratedCard) || isGhostGenerating;
   const shouldHideSourcePanels = hasStarted || completedCards.length > 0;
+  // Nothing to skip until real text is being typed (not during the AI wait).
+  const isRevealTyping = isBufferedStreamPreview
+    ? isSequentialRevealActive && Boolean(partialGeneratedCard?.definition?.trim())
+    : Boolean(activePreviewCard) &&
+      (previewPhase === 'frontReveal' || previewPhase === 'backReveal');
+  const canSkipReveal =
+    hasStarted && isRevealTyping && !isRevealSkipped && !reduceMotion;
+  const handleSkipReveal = React.useCallback(() => {
+    if (isRevealSkippedRef.current) return;
+    isRevealSkippedRef.current = true;
+    void Haptics.selectionAsync();
+    // Someone who skips wants to read now: leave the screen where it is and let
+    // the jump button lead to Finish. The tutorial needs Finish in view.
+    if (!isDefaultExperienceTutorial) isFollowingRef.current = false;
+    setIsRevealSkipped(true);
+    skipRevealResolverRef.current?.();
+    skipRevealResolverRef.current = null;
+  }, [isDefaultExperienceTutorial]);
 
   React.useEffect(() => {
     cancelDefaultExperienceSaveArrowRef.current?.();
@@ -1836,14 +1863,26 @@ export default function CreateCardScreen({ navigation, route }: Props) {
   const runCardRevealSequence = React.useCallback(
     async (card: CompletedCard) => {
       const runId = ++previewRunIdRef.current;
-      await runPreviewRevealSequence({
-        card,
-        runId,
-        isCurrentRun: (id) => previewRunIdRef.current === id,
-        setActivePreviewCard,
-        setPreviewPhase,
-        setPreviewRevealState,
+      const skipped = new Promise<void>((resolve) => {
+        skipRevealResolverRef.current = resolve;
       });
+      await Promise.race([
+        runPreviewRevealSequence({
+          card,
+          runId,
+          isCurrentRun: (id) => previewRunIdRef.current === id,
+          setActivePreviewCard,
+          setPreviewPhase,
+          setPreviewRevealState,
+        }),
+        skipped,
+      ]);
+      skipRevealResolverRef.current = null;
+      if (!isRevealSkippedRef.current || previewRunIdRef.current !== runId) return;
+      // Stop the rest of the timed sequence and show the finished card.
+      previewRunIdRef.current += 1;
+      setPreviewPhase('complete');
+      setPreviewRevealState(COMPLETE_PREVIEW_REVEAL);
     },
     []
   );
@@ -2250,7 +2289,9 @@ export default function CreateCardScreen({ navigation, route }: Props) {
             for (let i = 0; i < simulatedPayload.length; i += chunkSize) {
               const chunk = simulatedPayload.slice(i, i + chunkSize);
               handleStreamToken(chunk);
-              await new Promise((resolve) => setTimeout(resolve, 16));
+              if (!isRevealSkippedRef.current) {
+                await new Promise((resolve) => setTimeout(resolve, 16));
+              }
             }
           } else {
             generated = await generateContentForWordStream(
@@ -2579,6 +2620,7 @@ export default function CreateCardScreen({ navigation, route }: Props) {
       setPartialGeneratedCard(null);
       setIsBufferedStreamPreview(false);
       setStreamStatusText('');
+      resetRevealSkip();
       setGeneratingCards([
         { targetId: target.id, word: target.text, completed: false },
       ]);
@@ -3988,9 +4030,13 @@ export default function CreateCardScreen({ navigation, route }: Props) {
           ) : null}
 
           {isPreviewSceneActive ? (
-            <View
+            // Tapping the card while it types shows the rest at once.
+            <Pressable
               style={styles.previewSceneWrap}
               onLayout={handleActivePreviewLayout}
+              onPress={canSkipReveal ? handleSkipReveal : undefined}
+              disabled={!canSkipReveal}
+              accessible={false}
             >
               <CreateCardPreviewScene
                 processingWord={
@@ -4032,6 +4078,7 @@ export default function CreateCardScreen({ navigation, route }: Props) {
                 }
                 streamingText={isBufferedStreamPreview}
                 isNetworkStreamFinished={isNetworkStreamFinished}
+                skipReveal={isRevealSkipped}
                 onSequentialRevealComplete={handleSequentialRevealComplete}
                 onBackRevealStart={handleBackRevealStart}
                 onSecondPageLayout={handleSecondPageLayout}
@@ -4055,7 +4102,7 @@ export default function CreateCardScreen({ navigation, route }: Props) {
                     : undefined
                 }
               />
-            </View>
+            </Pressable>
           ) : null}
 
           {generationFailure ? (
@@ -4168,7 +4215,29 @@ export default function CreateCardScreen({ navigation, route }: Props) {
           ) : null}
         </ScrollView>
 
-        {showJumpToLatest ? (
+        {canSkipReveal ? (
+          <Reanimated.View
+            entering={FadeIn.duration(180)}
+            exiting={FadeOut.duration(120)}
+            style={styles.skipRevealWrap}
+          >
+            <Pressable
+              onPress={handleSkipReveal}
+              accessibilityRole="button"
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.skipReveal,
+                { backgroundColor: MODAL_CTA_COLOR, borderColor: MODAL_CTA_COLOR_BORDER },
+                pressed ? styles.pressablePrimaryPressed : null,
+              ]}
+            >
+              <Text style={styles.skipRevealText}>{tUI(uiLanguage, 'create.showNow')}</Text>
+              <Ionicons name="play-forward" size={15} color="#02213D" />
+            </Pressable>
+          </Reanimated.View>
+        ) : null}
+
+        {!canSkipReveal && showJumpToLatest ? (
           <Pressable
             onPress={handleJumpToLatest}
             accessibilityRole="button"
@@ -4241,6 +4310,33 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flex: 1,
+  },
+  // In thumb reach, just above the card's own action row (practice, share...).
+  skipRevealWrap: {
+    position: 'absolute',
+    bottom: 92,
+    right: 24,
+  },
+  skipReveal: {
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 1,
+    paddingHorizontal: 20,
+    flexDirection: 'row',
+    gap: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000000',
+    shadowOpacity: 0.18,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
+  },
+  skipRevealText: {
+    // Navy on brand blue: white is too faint at this size.
+    color: '#02213D',
+    fontSize: 15,
+    fontWeight: '800',
   },
   jumpToLatest: {
     position: 'absolute',
