@@ -483,6 +483,7 @@ export function CreateCardGhostPreviewScene({
   isWordAudioLoading = false,
   streamingText = false,
   isNetworkStreamFinished = false,
+  skipReveal = false,
   headerAccessory,
   onPlayWord,
   onOpenPronunciationModal,
@@ -507,6 +508,8 @@ export function CreateCardGhostPreviewScene({
   isWordAudioLoading?: boolean;
   streamingText?: boolean;
   isNetworkStreamFinished?: boolean;
+  /** Show all text at once: what has arrived now, and the rest as it arrives. */
+  skipReveal?: boolean;
   headerAccessory?: React.ReactNode;
   onPlayWord?: () => void;
   onOpenPronunciationModal?: () => void;
@@ -784,6 +787,15 @@ export function CreateCardGhostPreviewScene({
     streamingText,
   ]);
 
+  // Skipped with all data here: jump straight to the finished card. Before that,
+  // the stages above still run, just without typing.
+  React.useEffect(() => {
+    if (!streamingText || !skipReveal || !isNetworkStreamFinished || !card) return;
+    if (streamStage === 'complete') return;
+    setStreamStage('complete');
+    onSequentialRevealComplete?.();
+  }, [card, isNetworkStreamFinished, onSequentialRevealComplete, skipReveal, streamStage, streamingText]);
+
   const handleDefComplete = React.useCallback(() => {
     setStreamStage((current) => (current === 'def' ? 'trans' : current));
   }, []);
@@ -904,7 +916,7 @@ export function CreateCardGhostPreviewScene({
     if (backVisible) onBackRevealStartRef.current?.();
   }, [backVisible]);
   const shouldAnimateText =
-    !reduceMotion && (streamingText || effectivePhase !== 'complete');
+    !reduceMotion && !skipReveal && (streamingText || effectivePhase !== 'complete');
   const canPlayWord = Boolean(onPlayWord && previewWord.trim());
 
   React.useEffect(() => {

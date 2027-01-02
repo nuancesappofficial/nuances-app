@@ -2,5 +2,4 @@
 export const AUTH_FONT_ASSETS = {
   'Anton-Regular': require('../../assets/app/fonts/Anton-Regular.ttf'),
   'NotoSerif-Italic': require('../../assets/app/fonts/NotoSerif-Italic.ttf'),
-  'JetBrainsMono-Medium': require('../../assets/app/fonts/JetBrainsMono-Medium.ttf'),
 };
