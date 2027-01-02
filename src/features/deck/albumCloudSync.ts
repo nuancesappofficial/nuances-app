@@ -3,6 +3,7 @@ import {
   albumCoverUris,
   comparableAlbumData,
   isBlankAlbumData,
+  keepUnsentCovers,
   mapAlbumCovers,
   needsCoverRef,
   planAlbumSync,
@@ -48,6 +49,8 @@ export type AlbumCloudSyncDeps = {
   now(): number;
   /** Called after sync replaced the settings on this phone. */
   onLocalReplaced(userId: string): Promise<void>;
+  /** A cover that could not be backed up; it stays on this phone. */
+  onCoverSkipped?(userId: string, stage: 'name' | 'compress', error: unknown): void;
 };
 
 const union = (...lists: string[][]) => [...new Set(lists.flat())];
@@ -82,6 +85,7 @@ export function createAlbumCloudSync(deps: AlbumCloudSyncDeps) {
       syncedRevision: (prefs && savedMeta?.syncedRevision) || null,
       changedAt: (prefs && savedMeta?.changedAt) || null,
       staleCovers: savedMeta?.staleCovers ?? [],
+      unsentCovers: savedMeta?.unsentCovers ?? [],
     };
     return { prefs, meta };
   }
@@ -136,8 +140,13 @@ export function createAlbumCloudSync(deps: AlbumCloudSyncDeps) {
     if (!prefs) return;
     const refs = new Map<string, string>();
     for (const uri of albumCoverUris(normalized(prefs)).filter(needsCoverRef)) {
-      const ref = await deps.covers.store(uri).catch(() => null);
-      if (ref) refs.set(uri, ref);
+      try {
+        const ref = await deps.covers.store(uri);
+        if (ref) refs.set(uri, ref);
+        else deps.onCoverSkipped?.(userId, 'name', new Error('Cover file not found'));
+      } catch (error) {
+        deps.onCoverSkipped?.(userId, 'name', error);
+      }
     }
     if (refs.size === 0) return;
     await locked(userId, async () => {
@@ -178,6 +187,7 @@ export function createAlbumCloudSync(deps: AlbumCloudSyncDeps) {
       } catch (error) {
         // One unreadable photo must not hold back all album settings.
         console.warn('[AlbumCloudSync] cover left out of the backup:', error);
+        deps.onCoverSkipped?.(userId, 'compress', error);
         continue;
       }
       // Remember it first, so a cover whose settings never land is cleaned up.
@@ -225,7 +235,15 @@ export function createAlbumCloudSync(deps: AlbumCloudSyncDeps) {
     const { prefs, meta } = await readLocal(userId);
     const local = toCloudAlbumData(prefs);
     const localBefore = comparableAlbumData(prefs);
-    const plan = planAlbumSync(local, meta, cloud);
+    let plan = planAlbumSync(local, meta, cloud);
+    const localCovers = albumCoverRefs(local);
+
+    let retried: string[] | null = null;
+    if (plan.action === 'none' && cloud && without(localCovers, cloudCovers).length > 0) {
+      // Nothing was edited, but an earlier cover upload failed. Try it again.
+      retried = await uploadCovers(userId, localCovers, cloudCovers);
+      if (without(retried, cloudCovers).length > 0) plan = { action: 'upload', data: local };
+    }
 
     if (plan.action === 'none') {
       await downloadMissingCovers(userId, cloudCovers);
@@ -236,7 +254,8 @@ export function createAlbumCloudSync(deps: AlbumCloudSyncDeps) {
     let finalData = cloud?.data ?? local;
     let revision = cloud?.updatedAt ?? null;
     if (plan.action === 'upload') {
-      const available = await uploadCovers(userId, albumCoverRefs(plan.data), cloudCovers);
+      const available =
+        retried ?? (await uploadCovers(userId, albumCoverRefs(plan.data), cloudCovers));
       finalData = mapAlbumCovers(plan.data, (uri) => {
         const ref = portableCoverRef(uri);
         return !ref || available.includes(ref) ? uri : null;
@@ -259,6 +278,11 @@ export function createAlbumCloudSync(deps: AlbumCloudSyncDeps) {
     const outcome = await locked(userId, async () => {
       const current = await readLocal(userId);
       const staleCovers = without(union(current.meta.staleCovers, cloudCovers), finalCovers);
+      // An earlier failure, or on a first sync any cover the cloud lacks.
+      const unsentCovers = without(
+        plan.action === 'upload' ? localCovers : meta.unsentCovers,
+        finalCovers
+      );
       const editedMeanwhile = !sameAlbumData(comparableAlbumData(current.prefs), localBefore);
       if (replacesLocal && editedMeanwhile) {
         // Do not overwrite the new edit; merge again with it included.
@@ -271,8 +295,13 @@ export function createAlbumCloudSync(deps: AlbumCloudSyncDeps) {
           syncedRevision: revision,
           changedAt: editedMeanwhile ? current.meta.changedAt : null,
           staleCovers,
+          unsentCovers,
         },
-        replacesLocal ? finalData : undefined
+        replacesLocal && current.prefs
+          ? keepUnsentCovers(finalData, normalized(current.prefs), unsentCovers)
+          : replacesLocal
+            ? finalData
+            : undefined
       );
       return editedMeanwhile ? ('again' as const) : ('done' as const);
     });
@@ -323,6 +352,9 @@ function normalized(prefs: DeckAlbumPreferences): DeckAlbumPreferences {
   return {
     ...prefs,
     customAlbums: Array.isArray(prefs.customAlbums) ? prefs.customAlbums : [],
+    albumNameOverrides: prefs.albumNameOverrides ?? {},
+    albumEmojiOverrides: prefs.albumEmojiOverrides ?? {},
+    albumColorOverrides: prefs.albumColorOverrides ?? {},
     albumCoverOverrides: prefs.albumCoverOverrides ?? {},
   };
 }

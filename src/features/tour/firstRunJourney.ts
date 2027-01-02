@@ -37,6 +37,21 @@ export function getFirstRunTutorialStartTab(
   return journey.stage === 'tutorial' ? 'cache' : null;
 }
 
+export type TutorialStartPoint = 'beginning' | 'quiz';
+
+/**
+ * Cropping, word selection and generation live only in memory, so an
+ * interrupted tutorial restarts from the demo card until that card is saved.
+ * Once saved, only the quiz is left.
+ */
+export function resolveTutorialResumePoint(params: {
+  inProgress: boolean;
+  hasSavedCard: boolean;
+}): TutorialStartPoint | null {
+  if (!params.inProgress) return null;
+  return params.hasSavedCard ? 'quiz' : 'beginning';
+}
+
 export function shouldOpenStarterPaywall(params: {
   isTutorial: boolean;
   tourStep: string;

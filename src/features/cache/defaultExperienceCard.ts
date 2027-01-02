@@ -347,6 +347,20 @@ export function isDefaultExperienceCard(item: Pick<CachedItem, 'sourceApp' | 'co
   );
 }
 
+export async function hasSavedDefaultExperienceCard(userId: string): Promise<boolean> {
+  const count = await database
+    .get<Card>('cards')
+    .query(
+      Q.where('user_id', userId.trim()),
+      // Not target_word: the card is saved under its headword ("nuance").
+      Q.where('source_app', DEFAULT_EXPERIENCE_CARD_SOURCE),
+      Q.where('original_sentence', DEFAULT_EXPERIENCE_CARD_SENTENCE),
+      Q.where('deleted_at', null)
+    )
+    .fetchCount();
+  return count > 0;
+}
+
 export async function localizeDefaultExperienceSavedCard(
   userId: string,
   replyLanguage: string

@@ -5,6 +5,11 @@ import { supabase } from '@services/supabase/client';
 import { getCurrentSessionUserId } from '@services/auth/userIdentity';
 import { markTourSeenLocally } from '../features/tour/tourSeen';
 import {
+  clearTutorialInProgress,
+  markTutorialInProgress,
+} from '../features/tour/tutorialProgress';
+import type { TutorialStartPoint } from '../features/tour/firstRunJourney';
+import {
   clearDefaultExperienceCardSeen,
   completeDefaultExperienceQuizHint,
   ensureDefaultExperienceCard,
@@ -43,7 +48,7 @@ type AppTourContextValue = {
   sampleCardId: string | null;
   spotlightRect: SpotlightRect | null;
   setSpotlightRect: (rect: SpotlightRect | null) => void;
-  startTour: (source: AppTourLaunchSource) => void;
+  startTour: (source: AppTourLaunchSource, startPoint?: TutorialStartPoint) => void;
   goToStep: (step: AppTourStep) => void;
   nextStep: () => void;
   setSampleCardId: (cardId: string | null) => void;
@@ -149,7 +154,7 @@ export function AppTourProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const startTour = React.useCallback(
-    (source: AppTourLaunchSource) => {
+    (source: AppTourLaunchSource, startPoint: TutorialStartPoint = 'beginning') => {
       didMarkTourSeenRef.current = false;
       setLaunchSource(source);
       setIsRunning(true);
@@ -160,6 +165,9 @@ export function AppTourProvider({ children }: { children: React.ReactNode }) {
         try {
           const userId = await getCurrentSessionUserId();
           if (userId) {
+            if (source === 'first_run') await markTutorialInProgress(userId);
+            // The demo card is already saved; only the quiz remains.
+            if (startPoint === 'quiz') return;
             await completeDefaultExperienceQuizHint(userId);
             await clearDefaultExperienceCardSeen(userId);
             await ensureDefaultExperienceCard(userId, { force: true });
@@ -168,6 +176,10 @@ export function AppTourProvider({ children }: { children: React.ReactNode }) {
           console.warn('[AppTour] ensure demo card for startTour failed:', error);
         }
       })();
+      if (startPoint === 'quiz') {
+        setStep('STEP_10_QUIZ_SAMPLE');
+        return;
+      }
       setStep((current) =>
         source === 'first_run' ||
         source === 'replay' ||
@@ -189,6 +201,7 @@ export function AppTourProvider({ children }: { children: React.ReactNode }) {
     try {
       const userId = await getCurrentSessionUserId();
       if (userId) {
+        await clearTutorialInProgress(userId);
         await completeDefaultExperienceQuizHint(userId);
         await markDefaultExperienceCardHandled(userId);
         await removeUnusedDefaultExperienceCard(userId);
@@ -208,6 +221,7 @@ export function AppTourProvider({ children }: { children: React.ReactNode }) {
     try {
       const userId = await getCurrentSessionUserId();
       if (userId) {
+        await clearTutorialInProgress(userId);
         await completeDefaultExperienceQuizHint(userId);
         await markDefaultExperienceCardHandled(userId);
         await removeUnusedDefaultExperienceCard(userId);
