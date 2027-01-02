@@ -41,3 +41,14 @@ test('resolveInitialTabIndex returns 0 (Deck tab) when cold starting with no cac
     0
   );
 });
+
+test('resolveInitialTabIndex opens Deck when the tutorial resumes at the quiz', () => {
+  assert.equal(
+    resolveInitialTabIndex({
+      startTutorialOnMount: true,
+      tutorialStartPoint: 'quiz',
+      initialTabIndexProp: 1,
+    }),
+    0
+  );
+});

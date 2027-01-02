@@ -54,7 +54,7 @@ import { APP_STORE_REVIEW_URL } from '../constants/legalLinks';
 import { useAppTour, TOUR_COMPLETION_GREETING_EVENT } from '../contexts/AppTourContext';
 import TutorialHeaderOverlay from '../components/UI/shared/TutorialHeaderOverlay';
 import TutorialOverlayMask from '../components/UI/shared/TutorialOverlayMask';
-import { getFirstRunTutorialStartTab } from '../features/tour/firstRunJourney';
+import type { TutorialStartPoint } from '../features/tour/firstRunJourney';
 import {
   normalizeNotificationDateMs,
   requestShareReceiptOpen,
@@ -561,6 +561,7 @@ type RootNavigatorProps = {
   isExpoGo?: boolean;
   onReplayVideoTutorial?: () => void;
   startTutorialOnMount?: boolean;
+  tutorialStartPoint?: TutorialStartPoint;
   onTutorialStarted?: () => void;
   onDevAccountDelete?: () => Promise<void>;
   initialTabIndex?: number;
@@ -669,6 +670,7 @@ export default function RootNavigator({
   isExpoGo: _isExpoGo,
   onReplayVideoTutorial,
   startTutorialOnMount = false,
+  tutorialStartPoint = 'beginning',
   onTutorialStarted,
   onDevAccountDelete,
   initialTabIndex: initialTabIndexProp,
@@ -692,6 +694,7 @@ export default function RootNavigator({
   const paginationEnabledRef = React.useRef(true);
   const initialTabIndex = resolveInitialTabIndex({
     startTutorialOnMount,
+    tutorialStartPoint,
     initialTabIndexProp,
   });
   const [selectedTabIndex, setSelectedTabIndex] = React.useState(initialTabIndex);
@@ -773,7 +776,7 @@ export default function RootNavigator({
   React.useEffect(() => {
     if (!startTutorialOnMount || didStartRequestedTutorialRef.current) return;
     didStartRequestedTutorialRef.current = true;
-    const tutorialTab = getFirstRunTutorialStartTab({ stage: 'tutorial' });
+    const tutorialTab = tutorialStartPoint === 'quiz' ? 'deck' : 'cache';
     switchTabImmediately(tutorialTab === 'cache' ? 1 : 0, 0);
     traceFirstRun('tutorial', 'start_requested', {
       startTab: tutorialTab,
@@ -783,7 +786,7 @@ export default function RootNavigator({
     );
 
     if (!appTour.isActive) {
-      appTour.startTour('first_run');
+      appTour.startTour('first_run', tutorialStartPoint);
     }
     traceFirstRun('tutorial', 'started', { startTab: tutorialTab });
     onTutorialStartedRef.current?.();
@@ -793,6 +796,7 @@ export default function RootNavigator({
   }, [
     appTour,
     startTutorialOnMount,
+    tutorialStartPoint,
     switchTabImmediately,
   ]);
 
@@ -1183,7 +1187,12 @@ export default function RootNavigator({
         // If cold start has cache items and not in interactive tutorial, start on Cache tab
         if (!didCheckInitialCacheTabRef.current) {
           didCheckInitialCacheTabRef.current = true;
-          if (count > 0 && !startTutorialOnMount && selectedTabIndexRef.current === 0) {
+          if (
+            count > 0 &&
+            !startTutorialOnMount &&
+            !didStartRequestedTutorialRef.current &&
+            selectedTabIndexRef.current === 0
+          ) {
             switchTabImmediately(1, 0);
           }
         }

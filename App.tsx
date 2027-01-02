@@ -119,7 +119,9 @@ import { VIDEO_TOUR_ENABLED } from './src/features/tour/tourMode';
 import {
   advanceFirstRunJourney,
   createFirstRunJourney,
+  type TutorialStartPoint,
 } from './src/features/tour/firstRunJourney';
+import { loadTutorialResumePoint } from './src/features/tour/tutorialProgress';
 import TourMotionLab from './src/screens/dev/TourMotionLab';
 import TourCompletionGreetingLab from './src/screens/dev/TourCompletionGreetingLab';
 import {
@@ -278,6 +280,18 @@ async function shouldShowVideoTour(nextUserId: string): Promise<boolean> {
     console.warn('[VideoTour] status lookup timed out or failed gracefully:', timeoutOrNetworkError);
     return false;
   }
+}
+
+/** An interrupted tutorial resumes directly and takes priority over the video tour. */
+async function resolveTourGate(nextUserId: string): Promise<{
+  showVideoTour: boolean;
+  tutorialResumePoint: TutorialStartPoint | null;
+}> {
+  const tutorialResumePoint = await loadTutorialResumePoint(nextUserId);
+  return {
+    tutorialResumePoint,
+    showVideoTour: tutorialResumePoint ? false : await shouldShowVideoTour(nextUserId),
+  };
 }
 
 async function syncProfileSettingsToLocal(nextUserId: string): Promise<void> {
@@ -783,6 +797,8 @@ export default function App() {
     useState(false);
   const [manualVideoTourRequested, setManualVideoTourRequested] = useState(false);
   const [startTutorialAfterVideoTour, setStartTutorialAfterVideoTour] = useState(false);
+  const [tutorialStartPoint, setTutorialStartPoint] =
+    useState<TutorialStartPoint>('beginning');
   const [initialTabIndex, setInitialTabIndex] = useState(0);
   const videoTourEntryOpacity = React.useRef(new Animated.Value(1)).current;
   const preloadedFirstPlayerRef = React.useRef<VideoPlayer | null>(null);
@@ -1058,9 +1074,11 @@ export default function App() {
             setNeedsOnboarding(!completed);
             setOnboardingChecked(true);
             if (completed) {
-              void shouldShowVideoTour(user.id)
-                .then((showVideoTour) => {
+              void resolveTourGate(user.id)
+                .then(({ showVideoTour, tutorialResumePoint }) => {
                   if (activeUserIdRef.current !== user.id) return;
+                  setTutorialStartPoint(tutorialResumePoint ?? 'beginning');
+                  setStartTutorialAfterVideoTour(tutorialResumePoint !== null);
                   setNeedsVideoTour(showVideoTour);
                   setVideoTourChecked(true);
                   // Defer background sync until UI routing is settled
@@ -1440,11 +1458,14 @@ export default function App() {
             setNeedsOnboarding(!completed);
             setOnboardingChecked(true);
             if (completed) {
-              const showVideoTour = await shouldShowVideoTour(nextUserId);
+              const { showVideoTour, tutorialResumePoint } =
+                await resolveTourGate(nextUserId);
               if (isStaleTransition()) {
                 inFlightAuthUserIdRef.current = null;
                 return;
               }
+              setTutorialStartPoint(tutorialResumePoint ?? 'beginning');
+              setStartTutorialAfterVideoTour(tutorialResumePoint !== null);
               setNeedsVideoTour(showVideoTour);
               setVideoTourChecked(true);
             } else {
@@ -1853,6 +1874,7 @@ export default function App() {
 
   const handleTutorialStarted = React.useCallback(() => {
     setStartTutorialAfterVideoTour(false);
+    setTutorialStartPoint('beginning');
   }, []);
 
   React.useEffect(() => {
@@ -1969,6 +1991,7 @@ export default function App() {
                     isExpoGo={isExpoGo}
                     initialTabIndex={initialTabIndex}
                     startTutorialOnMount={startTutorialAfterVideoTour}
+                    tutorialStartPoint={tutorialStartPoint}
                     onTutorialStarted={handleTutorialStarted}
                     onDevAccountDelete={handleDevAccountDelete}
                     onReplayVideoTutorial={() => {

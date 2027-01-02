@@ -5,6 +5,7 @@ import {
   advanceFirstRunJourney,
   createFirstRunJourney,
   getFirstRunTutorialStartTab,
+  resolveTutorialResumePoint,
   shouldOpenReviewCompletionPaywall,
   shouldOpenStarterPaywall,
 } from './firstRunJourney.ts';
@@ -68,4 +69,22 @@ test('skipping or completing the tutorial advances the journey directly to the a
 
   journey = advanceFirstRunJourney(journey, 'tutorial-completed');
   assert.equal(journey.stage, 'app');
+});
+
+test('an interrupted tutorial resumes at the quiz only once the demo card is saved', () => {
+  assert.equal(
+    resolveTutorialResumePoint({ inProgress: true, hasSavedCard: false }),
+    'beginning'
+  );
+  assert.equal(
+    resolveTutorialResumePoint({ inProgress: true, hasSavedCard: true }),
+    'quiz'
+  );
+});
+
+test('a finished or skipped tutorial never resumes', () => {
+  assert.equal(
+    resolveTutorialResumePoint({ inProgress: false, hasSavedCard: true }),
+    null
+  );
 });

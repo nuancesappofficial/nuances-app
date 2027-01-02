@@ -1280,6 +1280,7 @@ export default function DeckMainFlow({
       isDefaultExperienceTutorial,
     });
   }, [
+    appTour.isActive,
     cardsHydrated,
     hideDefaultExperienceQuizHint,
     navigation,
